@@ -61,6 +61,10 @@ class TestPolicy(unittest.TestCase):
     def manual(self, wheels=(1.0,) * 4, steering=(0.0, 0.0), stamp=None):
         return self.policy.manual(Command(wheels, steering), self.clock.stamp() if stamp is None else stamp)
 
+    def autonomy(self, speed=0.108, stamp=None):
+        return self.policy.autonomy((speed, 0, 0), (0, 0, 0),
+                                    self.clock.stamp() if stamp is None else stamp)
+
     def advance_feedback(self, duration):
         steps = math.ceil(duration / 0.1)
         for _ in range(steps):
@@ -183,6 +187,103 @@ class TestPolicy(unittest.TestCase):
         self.policy.request_mode(Mode.MANUAL)
         self.assertFalse(self.manual(stamp=stamp))
         self.assert_disarmed("INVALID_OR_STALE_MANUAL")
+
+    def test_pre_enable_autonomy_is_ignored_until_first_new_command(self):
+        expired_stamp = self.clock.stamp()
+        self.clock.advance(0.6)
+        pre_enable_stamp = self.clock.stamp()
+        self.arm(Mode.AUTONOMY)
+        initial_deadline = self.policy.command_deadline
+        for stamp in (pre_enable_stamp, expired_stamp, self.policy.mode_epoch):
+            with self.subTest(stamp=stamp):
+                self.assertFalse(self.autonomy(stamp=stamp))
+                command, status = self.policy.snapshot()
+                self.assertEqual(command.wheels, (0.0,) * 4)
+                self.assertEqual(status["mode"], "AUTONOMY")
+                self.assertEqual(status["fault"], "")
+                self.assertEqual(self.policy.command_deadline, initial_deadline)
+                self.assertEqual(self.policy.last_stamp["autonomy"], 0)
+        self.assertTrue(self.autonomy())
+        self.assertEqual(self.policy.poll().wheels, (1.0,) * 4)
+
+    def test_malformed_pre_enable_autonomy_still_faults(self):
+        pre_enable_stamp = self.clock.stamp()
+        self.arm(Mode.AUTONOMY)
+        # The body axes are legal, but this speed exceeds the wheel envelope.
+        self.assertFalse(self.autonomy(speed=1.0, stamp=pre_enable_stamp))
+        self.assert_disarmed("INVALID_OR_STALE_AUTONOMY")
+
+    def test_invalid_autonomy_stamps_fault_while_waiting_for_first_command(self):
+        for stamp in (0, -1, self.clock.ns + 1_000_000_000):
+            with self.subTest(stamp=stamp):
+                self.arm(Mode.AUTONOMY)
+                self.assertFalse(self.autonomy(stamp=stamp))
+                self.assert_disarmed("INVALID_OR_STALE_AUTONOMY")
+                self.feedback()
+                self.assertTrue(self.policy.reset_fault()[0])
+
+    def test_pre_enable_packets_cannot_extend_autonomy_startup_lease(self):
+        pre_enable_stamp = self.clock.stamp()
+        self.arm(Mode.AUTONOMY)
+        initial_deadline = self.policy.command_deadline
+        for _ in range(4):
+            self.clock.advance(0.1)
+            self.feedback()
+            self.assertFalse(self.autonomy(stamp=pre_enable_stamp))
+            self.assertEqual(self.policy.command_deadline, initial_deadline)
+        self.clock.advance(initial_deadline - self.clock.mono)
+        self.assertTrue(self.policy.feedback_fresh())
+        self.assertFalse(self.autonomy(stamp=pre_enable_stamp))
+        self.assert_disarmed("COMMAND_TIMEOUT")
+
+    def test_pre_enable_autonomy_replay_faults_after_first_new_command(self):
+        pre_enable_stamp = self.clock.stamp()
+        self.arm(Mode.AUTONOMY)
+        self.assertTrue(self.autonomy())
+        self.assertEqual(self.policy.poll().wheels, (1.0,) * 4)
+        self.assertFalse(self.autonomy(stamp=pre_enable_stamp))
+        self.assert_disarmed("INVALID_OR_STALE_AUTONOMY")
+
+    def test_pre_enable_autonomy_is_ignored_again_after_reselection(self):
+        self.arm(Mode.AUTONOMY)
+        self.assertTrue(self.autonomy())
+        previous_stamp = self.policy.last_stamp["autonomy"]
+        pre_enable_stamp = self.clock.stamp()
+        self.assertTrue(self.policy.request_mode(Mode.DISABLED)[0])
+        self.arm(Mode.AUTONOMY)
+        deadline = self.policy.command_deadline
+        self.assertFalse(self.autonomy(stamp=pre_enable_stamp))
+        self.assertEqual(self.policy.mode, Mode.AUTONOMY)
+        self.assertEqual(self.policy.fault, "")
+        self.assertEqual(self.policy.poll().wheels, (0.0,) * 4)
+        self.assertEqual(self.policy.last_stamp["autonomy"], previous_stamp)
+        self.assertEqual(self.policy.command_deadline, deadline)
+        self.assertTrue(self.autonomy())
+
+    def test_out_of_order_post_enable_autonomy_still_faults(self):
+        self.arm(Mode.AUTONOMY)
+        earlier_stamp = self.clock.stamp()
+        self.assertTrue(self.autonomy())
+        self.assertGreater(earlier_stamp, self.policy.mode_epoch)
+        self.assertFalse(self.autonomy(stamp=earlier_stamp))
+        self.assert_disarmed("INVALID_OR_STALE_AUTONOMY")
+
+    def test_expired_post_enable_autonomy_still_faults(self):
+        for already_driving in (False, True):
+            with self.subTest(already_driving=already_driving):
+                self.arm(Mode.AUTONOMY)
+                if already_driving:
+                    self.assertTrue(self.autonomy())
+                delayed_stamp = self.clock.stamp()
+                # Isolate header age from monotonic lease expiry and source ordering.
+                self.clock.ns = delayed_stamp + 500_000_000
+                self.assertGreater(delayed_stamp, self.policy.mode_epoch)
+                self.assertGreater(delayed_stamp, self.policy.last_stamp["autonomy"])
+                self.assertEqual(self.policy.status()["mode"], "AUTONOMY")
+                self.assertFalse(self.autonomy(stamp=delayed_stamp))
+                self.assert_disarmed("INVALID_OR_STALE_AUTONOMY")
+                self.feedback()
+                self.assertTrue(self.policy.reset_fault()[0])
 
     def test_same_mode_does_not_renew_lease(self):
         self.arm()

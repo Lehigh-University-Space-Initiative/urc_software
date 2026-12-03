@@ -38,6 +38,10 @@ def finite(values):
         return False
 
 
+def _valid_stamp(stamp, now_ns):
+    return isinstance(stamp, int) and 0 < stamp <= now_ns
+
+
 def skid_steer(v, yaw_rate):
     """Nominal planar skid kinematics; positive yaw is ROS counterclockwise."""
     if not finite((v, yaw_rate)):
@@ -88,10 +92,8 @@ class Arbiter:
             self.trip("EMERGENCY_STOP")
         # Deassertion alone does not clear the latch or rearm a mode.
 
-    def _stamp_deadline(self, stamp, source):
-        now_ns = self.system_ns()
-        if (not isinstance(stamp, int) or stamp <= self.last_stamp[source]
-                or stamp <= 0 or stamp > now_ns):
+    def _stamp_deadline(self, stamp, source, now_ns):
+        if not _valid_stamp(stamp, now_ns) or stamp <= self.last_stamp[source]:
             return None
         age = (now_ns - stamp) / 1e9
         if age >= LEASE:
@@ -117,7 +119,7 @@ class Arbiter:
 
     def feedback(self, wheels, steering, stamp):
         self.poll()  # A late sample must not erase an already expired feedback lease.
-        deadline = self._stamp_deadline(stamp, "feedback")
+        deadline = self._stamp_deadline(stamp, "feedback", self.system_ns())
         if (len(wheels) != 4 or len(steering) != 2 or not finite((*wheels, *steering))
                 or any(abs(v) > MAX_MOCK_WHEEL_SPEED for v in wheels)
                 or any(abs(v) > STEERING_LIMIT for v in steering) or deadline is None):
@@ -175,12 +177,19 @@ class Arbiter:
         self.poll()
         if self.mode != mode:
             return False  # Inactive sources cannot renew or replace the selected source.
-        deadline = self._stamp_deadline(stamp, source)
-        if (deadline is None or stamp <= self.mode_epoch
-                or len(command.wheels) != 4 or len(command.steering) != 2
-                or not finite((*command.wheels, *command.steering))
-                or any(abs(v) > MAX_MOCK_WHEEL_SPEED for v in command.wheels)
-                or any(abs(v) > STEERING_LIMIT for v in command.steering)):
+        now_ns = self.system_ns()
+        valid_command = (len(command.wheels) == 4 and len(command.steering) == 2
+                         and finite((*command.wheels, *command.steering))
+                         and all(abs(v) <= MAX_MOCK_WHEEL_SPEED for v in command.wheels)
+                         and all(abs(v) <= STEERING_LIMIT for v in command.steering))
+        awaiting_autonomy_command = (mode == Mode.AUTONOMY
+                                     and self.last_stamp[source] <= self.mode_epoch)
+        if (awaiting_autonomy_command and valid_command
+                and _valid_stamp(stamp, now_ns) and stamp <= self.mode_epoch):
+            # Discard queued pre-enable traffic without changing the command or its lease.
+            return False
+        deadline = self._stamp_deadline(stamp, source, now_ns)
+        if not valid_command or deadline is None or stamp <= self.mode_epoch:
             self.trip("INVALID_OR_STALE_" + source.upper())
             return False
         self.last_stamp[source] = stamp
