@@ -60,13 +60,16 @@ class Arbiter:
         self.emergency_active = False
         self.last_stamp = {"manual": 0, "autonomy": 0, "feedback": 0}
         self.mode_epoch = 0
+        self.disarm_stamp = 0
         self.command_deadline = None
         self.feedback_deadline = None
         self.wheel_feedback = (0.0,) * 4
         self.steering_feedback = (0.0,) * 2
         self.command = Command()
 
-    def _disarm(self):
+    def _disarm(self, new_fault=False):
+        if self.mode != Mode.DISABLED or new_fault:
+            self.disarm_stamp = self.system_ns()
         self.mode = Mode.DISABLED
         self.command_deadline = None
         # Stop drive requests, hold the last bounded mock steering measurement.
@@ -74,9 +77,10 @@ class Arbiter:
         self.command = Command(steering=self.steering_feedback)
 
     def trip(self, reason):
-        if not self.fault:
+        new_fault = not self.fault
+        if new_fault:
             self.fault = reason
-        self._disarm()
+        self._disarm(new_fault=new_fault)
 
     def emergency_stop(self, active):
         self.emergency_active = bool(active)
@@ -97,6 +101,10 @@ class Arbiter:
 
     def feedback_fresh(self):
         return self.feedback_deadline is not None and self.monotonic() < self.feedback_deadline
+
+    def _feedback_after_disarm(self):
+        """Require a fresh measurement taken after the stop, even if delivery was delayed."""
+        return self.feedback_fresh() and self.last_stamp["feedback"] > self.disarm_stamp
 
     def stopped(self):
         return all(abs(v) <= STOP_TOLERANCE for v in self.wheel_feedback)
@@ -137,11 +145,12 @@ class Arbiter:
             return False, "Reset required after fault/emergency"
         if requested == self.mode:
             return True, "Mode unchanged; command lease not renewed"
-        was_commanding_motion = any(v != 0.0 for v in self.command.wheels)
-        self._disarm()  # No old command survives a transition attempt.
-        if not self.feedback_fresh():
-            return False, "Fresh mock feedback required"
-        if was_commanding_motion or not self.stopped():
+        if self.mode != Mode.DISABLED:
+            self._disarm()
+            return False, "Disabled; verify stopped feedback before selecting another mode"
+        if not self._feedback_after_disarm():
+            return False, "Fresh mock feedback stamped after disarm required"
+        if not self.stopped():
             return False, "Stop and verify wheels before changing mode"
         if requested == Mode.AUTONOMY and not self.centered():
             return False, "Center both front joints and verify feedback first"
@@ -154,8 +163,8 @@ class Arbiter:
         self.poll()
         if self.mode != Mode.DISABLED or self.emergency_active:
             return False, "Disable and release emergency input first"
-        if not self.feedback_fresh() or not self.stopped():
-            return False, "Fresh stopped mock feedback required"
+        if not self._feedback_after_disarm() or not self.stopped():
+            return False, "Fresh stopped mock feedback stamped after disarm required"
         self.fault = ""
         return True, "Fault cleared; mode remains DISABLED"
 

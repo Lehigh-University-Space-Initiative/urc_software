@@ -42,9 +42,12 @@ No mock plant or fake calibration is started automatically.
 ## Policy
 
 - Startup is DISABLED and inputs cannot arm it implicitly.
-- Every mode change discards the old command and stops wheel requests.
-- Selection requires fresh stopped feedback; an outstanding nonzero wheel request
-  or measured wheel motion rejects a transition and leaves DISABLED.
+- Disabling an active mode discards its command and stops wheel requests. A request
+  to switch directly between active modes also disables the arbiter and is rejected.
+- Selecting a mode requires fresh stopped feedback stamped after the most recent
+  disable from an active mode or first fault latch. A stopped sample taken before
+  that event cannot qualify even if it is delivered afterward. Repeating DISABLED
+  while already disabled preserves the original feedback cutoff.
 - AUTONOMY additionally requires both measured steering angles within 0.02 rad of
   zero. A zero steering request does not substitute for centered feedback.
   Loss of centering while active latches a fault.
@@ -61,8 +64,9 @@ No mock plant or fake calibration is started automatically.
   motion and hold the last bounded mock steering measurement; faults do not
   automatically center steering.
 - Clearing emergency input does not reset the latch. Reset requires DISABLED,
-  a released emergency input, and fresh stopped feedback. A separate mode request
-  and subsequent fresh command are then required.
+  a released emergency input, and fresh stopped feedback stamped after the fault
+  latched. Reset leaves the arbiter disabled. A separate mode request and subsequent
+  fresh command are then required.
 - Unexpected node exceptions are not hidden. Cleanup publishes no final command.
 
 The ±100 degree steering bound is the supplied DCS software limit. The 6 rad/s
