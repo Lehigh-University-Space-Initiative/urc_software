@@ -384,8 +384,12 @@ Autonomous navigation package currently implementing GNSS waypoint following.
 - **`WaypointFollower_node`** — subscribes to `gps_data`, calculates the distance and bearing to a configured GNSS target, and publishes velocity commands on `cmd_vel`.
 - **`fake_gps_node.py`** — simulates GPS movement from `cmd_vel` commands so the waypoint follower can be tested without rover hardware.
 
-The waypoint follower accepts `target_lat`, `target_lon`, and `arrival_radius_m` as ROS 2 parameters
-(also exposed as launch arguments).
+Pass both `target_lat` and `target_lon` to the real navigation launch. The simulator provides its own
+demo waypoint. To retarget a running follower, send both coordinates in one
+`set_parameters_atomically` request. The follower publishes zero velocity without a valid waypoint,
+a positive arrival radius, or a usable GPS fix less than 500 ms old. A newer valid fix allows the
+follower to resume producing motion requests. The GPS publisher must stamp fixes in the follower's
+ROS clock domain and use the simulator convention `status=1` for a valid fix.
 
 Launch files:
 

@@ -5,7 +5,7 @@ Starts:
     WaypointFollower - drives toward one GNSS waypoint by publishing /cmd_vel (see src/WaypointFollower/main.cpp)
 
 Arguments:
-    target_lat, target_lon - the waypoint in degrees
+    target_lat, target_lon - required waypoint coordinates in degrees
     arrival_radius_m - how close (in meters) counts as arrived
 
 Run it with:
@@ -39,8 +39,8 @@ def generate_launch_description():
         A LaunchDescription containing the waypoint follower and its arguments
     """
     arguments = [
-        DeclareLaunchArgument("target_lat", default_value="0.0", description="Waypoint latitude in degrees"),
-        DeclareLaunchArgument("target_lon", default_value="0.0", description="Waypoint longitude in degrees"),
+        DeclareLaunchArgument("target_lat", description="Waypoint latitude in degrees"),
+        DeclareLaunchArgument("target_lon", description="Waypoint longitude in degrees"),
         DeclareLaunchArgument("arrival_radius_m", default_value="3.0", description="Distance in meters that counts as arrived")
     ]
 
