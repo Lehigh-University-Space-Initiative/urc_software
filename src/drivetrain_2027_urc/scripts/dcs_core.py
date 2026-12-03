@@ -100,7 +100,10 @@ class Arbiter:
         return self.monotonic() + LEASE - age
 
     def feedback_fresh(self):
-        return self.feedback_deadline is not None and self.monotonic() < self.feedback_deadline
+        return self._feedback_fresh_at(self.monotonic())
+
+    def _feedback_fresh_at(self, now):
+        return self.feedback_deadline is not None and now < self.feedback_deadline
 
     def _feedback_after_disarm(self):
         """Require a fresh measurement taken after the stop, even if delivery was delayed."""
@@ -199,18 +202,27 @@ class Arbiter:
         return self._accept(skid_steer(linear[0], angular[2]), stamp, "autonomy", Mode.AUTONOMY)
 
     def poll(self):
+        return self._poll_at(self.monotonic())
+
+    def _poll_at(self, now):
         if self.mode != Mode.DISABLED:
-            if not self.feedback_fresh():
+            if not self._feedback_fresh_at(now):
                 self.trip("FEEDBACK_TIMEOUT")
             elif self.mode == Mode.AUTONOMY and not self.centered():
                 self.trip("STEERING_NOT_CENTERED")
-            elif self.command_deadline is None or self.monotonic() >= self.command_deadline:
+            elif self.command_deadline is None or now >= self.command_deadline:
                 self.trip("COMMAND_TIMEOUT")
         return self.command
 
+    def snapshot(self):
+        """Return the mock command and status from one watchdog evaluation."""
+        now = self.monotonic()
+        command = self._poll_at(now)
+        status = {"mode": self.mode.name, "fault": self.fault,
+                  "emergency_active": self.emergency_active,
+                  "physical_outputs_enabled": False, "feedback_is_mock": True,
+                  "feedback_fresh": self._feedback_fresh_at(now)}
+        return command, status
+
     def status(self):
-        self.poll()
-        return {"mode": self.mode.name, "fault": self.fault,
-                "emergency_active": self.emergency_active,
-                "physical_outputs_enabled": False, "feedback_is_mock": True,
-                "feedback_fresh": self.feedback_fresh()}
+        return self.snapshot()[1]

@@ -49,13 +49,13 @@ class Stage1(Node):
         self.timer = self.create_timer(0.05, self.publish, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def publish(self):
-        command = self.policy.poll()
+        command, status = self.policy.snapshot()
         msg = RoverDriveCommand2027(**dict(zip(FIELDS, command.wheels)),
                                    front_left_steering=command.steering[0],
                                    front_right_steering=command.steering[1])
         msg.header.stamp = self.system_clock.now().to_msg()
         self.output.publish(msg)
-        self.state.publish(String(data=json.dumps(self.policy.status(), sort_keys=True)))
+        self.state.publish(String(data=json.dumps(status, sort_keys=True)))
 
     def manual(self, msg):
         self.policy.manual(Command(tuple(getattr(msg, f) for f in FIELDS),
