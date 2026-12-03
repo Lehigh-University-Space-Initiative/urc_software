@@ -5,6 +5,8 @@ import time
 import unittest
 import os
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 
 import launch
@@ -14,6 +16,7 @@ import launch_testing.actions
 import pytest
 import rclpy
 from rclpy.clock import Clock, ClockType
+from rclpy.time import Time
 from cross_pkg_messages.msg import RoverDriveCommand2027
 from cross_pkg_messages.srv import SetDriveMode2027
 from geometry_msgs.msg import TwistStamped
@@ -38,6 +41,73 @@ def generate_test_description():
 
 
 class TestStage1(unittest.TestCase):
+    def test_publish_deadline_snapshot(self):
+        installed_lib = os.path.join(
+            get_package_prefix("drivetrain_2027_urc"), "lib", "drivetrain_2027_urc")
+        with patch.object(sys, "path", [installed_lib, *sys.path]):
+            from dcs_core import Arbiter, Command, Mode
+            from dcs_stage1 import Stage1, stamp_ns
+
+        for deadline_name, fault in (("command_deadline", "COMMAND_TIMEOUT"),
+                                     ("feedback_deadline", "FEEDBACK_TIMEOUT")):
+            with self.subTest(deadline=deadline_name):
+                clock = SimpleNamespace(mono=0.0, ns=1_000_000_000)
+
+                def set_time(seconds):
+                    clock.mono = seconds
+                    clock.ns = 1_000_000_000 + round(seconds * 1e9)
+
+                monotonic = Mock(side_effect=lambda: clock.mono)
+                policy = Arbiter(monotonic, lambda: clock.ns)
+                stopped = (0.0,) * 4
+                moving = (1.0,) * 4
+                measured_steering = (0.1, -0.1)
+                requested_steering = (0.2, -0.2)
+                self.assertTrue(policy.feedback(stopped, measured_steering, clock.ns))
+                self.assertTrue(policy.request_mode(Mode.MANUAL)[0])
+                set_time(0.1)
+                self.assertTrue(policy.manual(Command(moving, requested_steering), clock.ns))
+                if deadline_name == "command_deadline":
+                    set_time(0.3)
+                    self.assertTrue(policy.feedback(stopped, measured_steering, clock.ns))
+
+                deadline = getattr(policy, deadline_name)
+                set_time(deadline - 0.001)
+                commands, statuses = [], []
+
+                def capture_command(msg):
+                    wheels = tuple(getattr(msg, name) for name in FIELDS)
+                    steering = (msg.front_left_steering, msg.front_right_steering)
+                    commands.append((wheels, steering, stamp_ns(msg.header)))
+                    # Cross the deadline between sending the command and sending its status.
+                    set_time(deadline)
+
+                adapter = SimpleNamespace(
+                    policy=policy,
+                    system_clock=SimpleNamespace(now=lambda: Time(nanoseconds=clock.ns)),
+                    output=SimpleNamespace(publish=capture_command),
+                    state=SimpleNamespace(publish=lambda msg: statuses.append(json.loads(msg.data))),
+                )
+                monotonic.reset_mock()
+                first_stamp = clock.ns
+                Stage1.publish(adapter)
+                self.assertEqual(commands, [(moving, requested_steering, first_stamp)])
+                self.assertEqual(statuses[0]["mode"], "MANUAL")
+                self.assertEqual(statuses[0]["fault"], "")
+                self.assertTrue(statuses[0]["feedback_fresh"])
+                self.assertFalse(statuses[0]["physical_outputs_enabled"])
+                self.assertEqual(monotonic.call_count, 1)
+
+                second_stamp = clock.ns
+                Stage1.publish(adapter)
+                self.assertEqual(commands[1:], [(stopped, measured_steering, second_stamp)])
+                self.assertEqual(statuses[1]["mode"], "DISABLED")
+                self.assertEqual(statuses[1]["fault"], fault)
+                self.assertEqual(statuses[1]["feedback_fresh"], fault == "COMMAND_TIMEOUT")
+                self.assertFalse(statuses[1]["physical_outputs_enabled"])
+                self.assertEqual(policy.fault, fault)
+                self.assertEqual(monotonic.call_count, 2)
+
     def test_interfaces_and_safety(self):
         rclpy.init()
         probe = rclpy.create_node("stage1_mock_test")
