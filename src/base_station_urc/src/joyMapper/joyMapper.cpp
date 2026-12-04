@@ -23,62 +23,142 @@
 #include <geometry_msgs/msg/twist.hpp>
 #include <sensor_msgs/msg/joy.hpp>
 
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <utility>
+
+namespace {
+
+using SteadyClock = std::chrono::steady_clock;
+constexpr auto kInputMaxAge = std::chrono::milliseconds(250);
+constexpr auto kWatchdogPeriod = std::chrono::milliseconds(25);
+constexpr std::size_t kDriveAxis = 1;
+
+struct StickState {
+    float axis = 0.0F;
+    std::int64_t stampNs = 0;
+    SteadyClock::time_point deadline{};
+
+    bool fresh(SteadyClock::time_point now, std::int64_t nowNs) const
+    {
+        return now < deadline && std::chrono::nanoseconds(nowNs - stampNs) < kInputMaxAge;
+    }
+};
+
+} // namespace
+
 /**
- * Remembers the latest message from each joystick and publishes a combined drive command
+ * Publishes a combined command only while both joysticks have fresh, validated input
  *
  * Syntax: deriving from rclcpp::Node makes the class itself the ROS node, so it calls create_subscription etc. directly
  */
-class JoyMapper : public rclcpp::Node
-{
+class JoyMapper : public rclcpp::Node {
 public:
     // Syntax: ": Node("joy_mapper")" passes the node's name to the rclcpp::Node base-class constructor
     JoyMapper() : Node("joy_mapper")
     {
-        // Syntax: std::bind(&JoyMapper::joy0Callback, this, std::placeholders::_1) makes a callable that runs this->joy0Callback(msg)
-        // Syntax: std::placeholders::_1 stands for the message argument the subscription passes in
-        joy0_sub_ = this->create_subscription<sensor_msgs::msg::Joy>("joy0", 10, std::bind(&JoyMapper::joy0Callback, this, std::placeholders::_1));
-
-        joy1_sub_ = this->create_subscription<sensor_msgs::msg::Joy>("joy1", 10, std::bind(&JoyMapper::joy1Callback, this, std::placeholders::_1));
+        joy0_sub_ = this->create_subscription<sensor_msgs::msg::Joy>(
+            "joy0", 10,
+            [this](const sensor_msgs::msg::Joy& msg) { receiveInput(sticks_[0], msg); });
+        joy1_sub_ = this->create_subscription<sensor_msgs::msg::Joy>(
+            "joy1", 10,
+            [this](const sensor_msgs::msg::Joy& msg) { receiveInput(sticks_[1], msg); });
 
         // System: DriveTrainManager on the main computer subscribes to this
         drive_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
 
         this->declare_parameter("swap_joysticks", true);
+        watchdog_ = this->create_wall_timer(kWatchdogPeriod,
+                                            [this]() { checkWatchdog(SteadyClock::now()); });
     }
 
 private:
-    void joy0Callback(const sensor_msgs::msg::Joy::SharedPtr msg)
+    /// Send one stop on leaving the ready state and require new neutral evidence from both sticks.
+    void inhibit(std::int64_t nowNs)
     {
-        last_joy0_msg_ = *msg;  // Syntax: *msg copies the message the shared pointer points to
-        sendCommand();
+        for (auto& stick : sticks_) {
+            stick.deadline = {};
+        }
+        acceptAfterNs_ = nowNs;
+        if (ready_) {
+            ready_ = false;
+            drive_pub_->publish(geometry_msgs::msg::Twist{});
+        }
     }
 
-    void joy1Callback(const sensor_msgs::msg::Joy::SharedPtr msg)
+    bool bothFresh(SteadyClock::time_point now, std::int64_t nowNs) const
     {
-        last_joy1_msg_ = *msg;
-        sendCommand();
+        return sticks_[0].fresh(now, nowNs) && sticks_[1].fresh(now, nowNs);
     }
 
-    /**
-     * Combine the two joysticks into one drive command and publish it
-     *
-     * Steps:
-     *   1. Wait until both joysticks have reported at least once
-     *   2. Read each stick's forward/back axis (axes[1]) and swap sides if swap_joysticks is set
-     *   3. Average the sticks for forward speed, and take half their difference for turn rate
-     */
-    void sendCommand()
+    /// Check both inputs before a callback can replace an expired sample.
+    std::int64_t checkWatchdog(SteadyClock::time_point now)
     {
-        if (last_joy0_msg_.axes.empty() || last_joy1_msg_.axes.empty()) {
+        const auto nowNs = this->now().nanoseconds();
+        if (nowNs < lastClockNs_) {
+            inhibit(nowNs);
+            sticks_ = {}; // The old stamps belong to the previous clock epoch.
+        }
+        else if (ready_ && !bothFresh(now, nowNs)) {
+            inhibit(nowNs);
+        }
+        lastClockNs_ = nowNs;
+        return nowNs;
+    }
+
+    /// Reject stale or malformed inputs before combining the two drive axes.
+    void receiveInput(StickState& stick, const sensor_msgs::msg::Joy& msg)
+    {
+        const auto receivedAt = SteadyClock::now();
+        const auto nowNs = checkWatchdog(receivedAt);
+
+        // System: joy_node stamps each message from the base station's ROS clock.
+        const auto& stamp = msg.header.stamp;
+        const auto stampNs = static_cast<std::int64_t>(stamp.sec) * 1000000000 + stamp.nanosec;
+        if (stamp.nanosec >= 1000000000u || stampNs <= 0 || stampNs > nowNs) {
+            inhibit(nowNs);
+            return;
+        }
+        if (stampNs <= stick.stampNs || stampNs <= acceptAfterNs_) {
             return;
         }
 
+        const auto age = std::chrono::nanoseconds(nowNs - stampNs);
+        if (age >= kInputMaxAge || msg.axes.size() <= kDriveAxis) {
+            inhibit(nowNs);
+            return;
+        }
+        const auto axis = msg.axes[kDriveAxis];
+        if (!std::isfinite(axis) || axis < -1.0F || axis > 1.0F) {
+            inhibit(nowNs);
+            return;
+        }
+        stick = {axis, stampNs, receivedAt + (kInputMaxAge - age)};
+
+        if (!bothFresh(receivedAt, nowNs)) {
+            return;
+        }
+        if (!ready_) {
+            if (sticks_[0].axis == 0.0F && sticks_[1].axis == 0.0F) {
+                ready_ = true;
+                acceptAfterNs_ = nowNs; // The next deflection must be a new sample.
+            }
+            return;
+        }
+        sendCommand();
+    }
+
+    /// Publish the legacy tank-drive mapping using the latest valid axes.
+    void sendCommand()
+    {
         // Rover-centric coordinate system: +X is rover front, +Y is rover top, right handed
         geometry_msgs::msg::Twist cmd;
 
-        // Syntax: "auto" lets the compiler work out the variable's type from the value (here, float)
-        auto joy_left = last_joy0_msg_.axes[1];
-        auto joy_right = last_joy1_msg_.axes[1];
+        auto joy_left = sticks_[0].axis;
+        auto joy_right = sticks_[1].axis;
 
         auto flip_joystics = this->get_parameter("swap_joysticks");
         if (flip_joystics.as_bool()) {
@@ -95,9 +175,12 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy0_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy1_sub_;
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr drive_pub_;
+    rclcpp::TimerBase::SharedPtr watchdog_;
 
-    sensor_msgs::msg::Joy last_joy0_msg_;  // Latest message from joystick 0 (empty until the first one arrives)
-    sensor_msgs::msg::Joy last_joy1_msg_;  // Latest message from joystick 1
+    std::array<StickState, 2> sticks_{};
+    std::int64_t lastClockNs_ = 0;
+    std::int64_t acceptAfterNs_ = 0;
+    bool ready_ = false;
 
     // Speed at 100% throttle, in m/s (the negative sign inverts the joystick's forward axis)
     const double linearSensativity = -1;
@@ -109,7 +192,7 @@ int main(int argc, char** argv)
 {
     rclcpp::init(argc, argv);
     auto joy_mapper = std::make_shared<JoyMapper>();
-    rclcpp::spin(joy_mapper);  // Runs callbacks until Ctrl+C
+    rclcpp::spin(joy_mapper); // Runs callbacks until Ctrl+C
     rclcpp::shutdown();
 
     return 0;
