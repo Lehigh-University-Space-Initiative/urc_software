@@ -331,8 +331,10 @@ Runs on the operator's laptop. Executables (see its `CMakeLists.txt`):
 - **`GroundStationGUI`** — the ImGui/GLFW operator interface (`src/gui`). Composed of
   panels: COMS status, telemetry, system control, and video view. Displays the rover camera
   feed and rover state.
-- **`JoyMapper_node`** — reads two `joy` topics (`/joy0`, `/joy1`) and maps controller axes
-  to drive/arm command topics.
+- **`JoyMapper_node`** — combines the drive axes from `/joy0` and `/joy1` into `/cmd_vel`
+  while both inputs are valid and fresh. After an input expires or becomes invalid, it
+  publishes one zero request and waits for fresh, centered input from both joysticks.
+  The 250 ms input timeout is a software setting pending validation with the field controller.
 - **`SpaceMouseMapper_node`** — maps a 3D SpaceMouse into arm end-effector input
   (`/armInputRaw`).
 - **`LUSIVisionStreamer_node`** — telemetry/video streaming helper built on `sockpp`.

@@ -115,4 +115,9 @@ install(TARGETS
   DESTINATION lib/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(launch_testing_ament_cmake REQUIRED)
+  add_launch_test(test/test_joy_mapper_launch.py TIMEOUT 90)
+endif()
+
 ament_package()
