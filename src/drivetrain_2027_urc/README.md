@@ -59,6 +59,11 @@ No mock plant or fake calibration is started automatically.
   performed. Empty frame ID explicitly means body/actuator coordinates here.
 - Command and feedback deadlines use monotonic time, checked every 50 ms.
   Delayed messages receive only their remaining 0.5 s age budget.
+- While AUTONOMY waits for its first accepted command, a request with a valid
+  frame and in-envelope values is discarded if its positive, nonfuture stamp
+  is at or before mode selection. This leaves the output, lease, and fault
+  state unchanged. The startup watchdog still runs. After the first accepted
+  command, stale and out-of-order requests follow the normal fault rules.
 - Selected invalid/stale commands, missing feedback/commands, lost autonomy
   centering and asserted emergency input latch DISABLED. Requests stop wheel
   motion and hold the last bounded mock steering measurement; faults do not

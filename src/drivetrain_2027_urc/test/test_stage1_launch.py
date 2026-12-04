@@ -323,12 +323,25 @@ class TestStage1(unittest.TestCase):
                 request = SetDriveMode2027.Request(mode=target)
                 self.assertTrue(call(mode, request).accepted)
                 self.assertEqual(wheels(), (0.0,) * 4)
+                start = len(outputs)
                 publisher.publish(old_command)
-                fault("INVALID_OR_STALE_" + source)
-                clear()
-                self.assertTrue(call(mode, request).accepted)
+                if target == 2:
+                    spin(0.1)
+                    self.assertEqual(status.get("mode"), "AUTONOMY")
+                    self.assertEqual(status.get("fault"), "")
+                    assert_zero_output(start)
+                else:
+                    fault("INVALID_OR_STALE_MANUAL")
+                    clear()
+                    self.assertTrue(call(mode, request).accepted)
                 speed = 2.0 if target == 2 else 1.0
                 wait(lambda: wheels() == (speed,) * 4, **spin_args)
+                if target == 2:
+                    publisher.publish(old_command)
+                    fault("INVALID_OR_STALE_AUTONOMY")
+                    clear()
+                    self.assertTrue(call(mode, request).accepted)
+                    wait(lambda: wheels() == (speed,) * 4, **spin_args)
                 print(f"PASS Stage 1 ROS {source} handover requires post-disable feedback and a new command", flush=True)
 
             publishers = probe.get_publisher_names_and_types_by_node("dcs_stage1_mock_arbiter", "/")
