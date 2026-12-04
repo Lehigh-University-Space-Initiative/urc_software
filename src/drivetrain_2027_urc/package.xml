@@ -13,6 +13,7 @@
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>navigation_urc</exec_depend>
   <test_depend>launch_testing_ament_cmake</test_depend>
   <test_depend>ament_cmake_test</test_depend>
   <test_depend>launch_testing</test_depend>

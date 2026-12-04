@@ -3,19 +3,22 @@
  * WaypointFollower node: drives the rover toward one GNSS (GPS) waypoint
  *
  * Runs on: the main computer on the rover, or anywhere in simulation
- * Started by: navigation_launch.py (with real GPS) or navigation_sim_launch.py (run mode "nav_sim", with fake GPS)
+ * Started by: navigation_launch.py, navigation_sim_launch.py, or stage1_waypoint_mock.launch.py
  *
  * Subscribes:
  *   gps_data (cross_pkg_messages/GPSData) - current position (lla.x = latitude, lla.y = longitude) and course
  *
  * Publishes:
- *   cmd_vel (geometry_msgs/Twist) - linear.x forward speed in m/s, angular.z turn rate in rad/s (counterclockwise positive)
+ *   cmd_vel (geometry_msgs/Twist) by default, or cmd_vel_stamped (geometry_msgs/TwistStamped)
+ *   linear.x is forward speed in m/s; angular.z is counterclockwise yaw rate in rad/s
  *
  * Parameters:
  *   target_lat, target_lon (degrees) - the waypoint; arrival_radius_m (meters) - how close counts as arrived
+ *   publish_stamped_cmd_vel - startup-only system-time output for the Stage 1 mock launch
  *
  * How it connects to the system:
  *   - In simulation, fake_gps_node.py reads this node's cmd_vel and publishes where the rover would be
+ *   - The Stage 1 mock launch routes stamped commands to /dcs_stage1/autonomy_cmd_vel
  *   - On the rover, cmd_vel goes to DriveTrainManager, which turns with angular.y in deg/s instead of angular.z
  *   - So on real hardware this node's turn commands are currently ignored (see "Known integration issues" in the README)
  *
@@ -23,6 +26,7 @@
  */
 #include "rclcpp/rclcpp.hpp"
 #include "geometry_msgs/msg/twist.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
 #include "cross_pkg_messages/msg/gps_data.hpp"
 
 #include <algorithm>
@@ -30,6 +34,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -202,27 +207,43 @@ int main(int argc, char** argv)
     node->declare_parameter<double>("target_lat", unset);
     node->declare_parameter<double>("target_lon", unset);
     node->declare_parameter<double>("arrival_radius_m", 3.0);
+    rcl_interfaces::msg::ParameterDescriptor outputMode;
+    outputMode.read_only = true;
+    const bool publishStamped =
+        node->declare_parameter("publish_stamped_cmd_vel", false, outputMode);
     const auto parameterCallback = node->add_on_set_parameters_callback(validateParameterUpdate);
 
-    // System: DriveTrainManager on the main computer (real rover) or fake_gps_node.py (simulation) reads this
-    auto cmdVelPublisher = node->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
+    rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmdVelPublisher;
+    rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr stampedPublisher;
+    if (publishStamped) {
+        stampedPublisher =
+            node->create_publisher<geometry_msgs::msg::TwistStamped>("cmd_vel_stamped", 1);
+    }
+    else {
+        // System: DriveTrainManager (real rover) or fake_gps_node.py (simulation) reads cmd_vel.
+        cmdVelPublisher = node->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
+    }
+
+    // System: Stage 1 compares command stamps against system time, as does its mock GPS source.
+    auto controlClock =
+        publishStamped ? std::make_shared<rclcpp::Clock>(RCL_SYSTEM_TIME) : node->get_clock();
     cross_pkg_messages::msg::GPSData latestGPS;
     SteadyClock::time_point fixDeadline{};
     std::int64_t newestStamp = 0;
-    auto lastRosTime = node->now();
-    auto readRosTime = [&]() {
-        const auto now = node->now();
-        if (now < lastRosTime) {
+    auto lastControlTime = controlClock->now();
+    auto readControlTime = [&]() {
+        const auto now = controlClock->now();
+        if (now < lastControlTime) {
             fixDeadline = {};
             newestStamp = 0;
         }
-        lastRosTime = now;
+        lastControlTime = now;
         return now;
     };
     auto gpsSubscription = node->create_subscription<cross_pkg_messages::msg::GPSData>(
         "gps_data", 10, [&](const cross_pkg_messages::msg::GPSData& msg) {
             const auto receivedAt = SteadyClock::now();
-            const auto now = readRosTime();
+            const auto now = readControlTime();
 
             const auto& stamp = msg.header.stamp;
             if (stamp.sec < 0 || stamp.nanosec >= 1000000000u) {
@@ -250,7 +271,8 @@ int main(int argc, char** argv)
     rclcpp::WallRate loop_rate(10);
     while (rclcpp::ok()) {
         rclcpp::spin_some(node);
-        const auto now = readRosTime();
+        // Capture the command's decision time before computing it or writing logs.
+        const auto now = readControlTime();
         // Source age also limits the lifetime when simulated ROS time advances faster than wall time.
         const auto fixAge = std::chrono::nanoseconds(now.nanoseconds() - newestStamp);
 
@@ -291,7 +313,16 @@ int main(int argc, char** argv)
             }
         }
 
-        cmdVelPublisher->publish(cmd);
+        if (stampedPublisher) {
+            geometry_msgs::msg::TwistStamped stamped;
+            stamped.header.stamp = now;
+            stamped.header.frame_id = "base_link";
+            stamped.twist = cmd;
+            stampedPublisher->publish(stamped);
+        }
+        else {
+            cmdVelPublisher->publish(cmd);
+        }
         loop_rate.sleep();
     }
 

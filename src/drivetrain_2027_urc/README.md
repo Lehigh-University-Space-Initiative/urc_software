@@ -11,11 +11,30 @@ main-computer arm/video dependencies. It implements the same nominal skid formul
 with radius 0.1080 m and track 0.5013 m; it does not implement traction prediction,
 Ackermann steering, gearing, encoder calibration, or motor control.
 
-Build `cross_pkg_messages` first, then `drivetrain_2027_urc` with BUILD_TESTING=ON.
+Build `cross_pkg_messages` first, then `navigation_urc` and `drivetrain_2027_urc`
+with BUILD_TESTING=ON for the Stage 1 tests.
 Run `ros2 launch drivetrain_2027_urc stage1_mock.launch.py` in an isolated ROS domain.
 Run `colcon test --packages-select drivetrain_2027_urc --ctest-args -j1` and inspect
 `colcon test-result --verbose`. Existing ten Gazebo regressions remain registered
 in rover_sim_urc under its original two opt-in test flags.
+
+## Opt-in waypoint integration
+
+```bash
+ros2 launch drivetrain_2027_urc stage1_waypoint_mock.launch.py target_lat:=38.001 target_lon:=-110.0
+```
+
+Use an isolated ROS domain. This launch starts the mock arbiter and waypoint
+follower. Provide synthetic GPS on `/dcs_stage1/gps_data` and stopped, centered
+mock feedback on `/dcs_stage1/mock_feedback`. Stamp both inputs using system
+time. The arbiter starts disabled and requires an explicit autonomy request
+on `/dcs_stage1/set_mode`.
+
+The follower stamps each command from system time at its control decision and
+publishes `TwistStamped` on `/dcs_stage1/autonomy_cmd_vel`. GPS dropout produces
+a stream of zero requests. If the follower stops publishing while autonomy is
+enabled and feedback stays fresh, the arbiter stops and latches
+`COMMAND_TIMEOUT`. GPS recovery leaves mode selection to the arbiter.
 
 ## ROS interface
 
@@ -25,6 +44,7 @@ All paths below are under `/dcs_stage1`:
 |---|---|---|
 | manual_command | cross_pkg_messages/RoverDriveCommand2027 | Four wheel rad/s, FL/FR steering joint rad |
 | autonomy_cmd_vel | geometry_msgs/TwistStamped | Body-frame linear.x m/s and angular.z rad/s only |
+| gps_data | cross_pkg_messages/GPSData | Synthetic, system-time-stamped GPS for the opt-in waypoint follower |
 | mock_feedback | sensor_msgs/JointState | Explicitly synthetic four-wheel/two-steering state |
 | emergency_stop | std_msgs/Bool | Mock software interlock; true latches a fault |
 | set_mode | cross_pkg_messages/SetDriveMode2027 | Request DISABLED=0, MANUAL=1 or AUTONOMY=2 |

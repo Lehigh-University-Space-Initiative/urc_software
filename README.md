@@ -122,6 +122,8 @@ first-party code publishes or subscribes to (each source file's header repeats i
 | `/video_stream/compressed` | `sensor_msgs/CompressedImage` | `VideoStreamer` (via image_transport; the `video_compress` relay is redundant) | `video_decompress` (base station) |
 | `/video_stream/image_raw` | `sensor_msgs/Image` | `video_decompress` (base station) | GUI Video Stream panel; `LUSIVisionStreamer` |
 | `/gps_data` | `GPSData` | `fake_gps_node` (sim only; no real GPS driver yet) | `WaypointFollower`; `LUSIVisionStreamer` |
+| `/dcs_stage1/gps_data` | `GPSData` | Synthetic test input | `WaypointFollower` (opt-in Stage 1 mock launch) |
+| `/dcs_stage1/autonomy_cmd_vel` | `geometry_msgs/TwistStamped` | `WaypointFollower` (opt-in Stage 1 mock launch) or synthetic test input | Stage 1 mock arbiter |
 | `/dcs_stage1/*` | various (see package README) | `drivetrain_2027_urc` (mock only) | `drivetrain_2027_urc` |
 | `behavior_command` | `std_msgs/String` | *nobody yet* (speech recognizer planned) | `BehaviorController` |
 | `person_position` | `geometry_msgs/Point` | *nobody yet* (person tracker planned) | `BehaviorController` |
@@ -416,6 +418,8 @@ mission's astronaut-assistance tasks (design: [docs/state_machine_design_plan.pn
 Stage 1 of the 2027 drivetrain (4 driven wheels, front-wheel steering): manual/autonomy mode
 arbitration, skid-steer kinematics, and fault latching, verified against **mock feedback only**.
 It has no CAN backend and never commands hardware; all topics are under `/dcs_stage1`.
+The opt-in `stage1_waypoint_mock.launch.py` connects a source-stamped waypoint follower to this
+arbiter using synthetic GPS and mock feedback.
 Interfaces, safety policy, and test commands are in
 [src/drivetrain_2027_urc/README.md](src/drivetrain_2027_urc/README.md). Its messages are
 `RoverDriveCommand2027` and the `SetDriveMode2027` service in `cross_pkg_messages`.
