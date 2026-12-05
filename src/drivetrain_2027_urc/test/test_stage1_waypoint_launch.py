@@ -11,9 +11,9 @@ import unittest
 from unittest.mock import patch
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
-from cross_pkg_messages.msg import GPSData, RoverDriveCommand2027
+from cross_pkg_messages.msg import GPSData, RoverDriveCommand2027, WaypointCommand
 from cross_pkg_messages.srv import SetDriveMode2027
-from geometry_msgs.msg import TwistStamped
+from std_srvs.srv import Trigger
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -59,7 +59,8 @@ class TestStage1Waypoint(unittest.TestCase):
         for age_ms in (499, 500):
             with self.subTest(source_age_ms=age_ms):
                 clock = SimpleNamespace(mono=0.0, ns=generated_at - 1_000_000)
-                policy = Arbiter(lambda: clock.mono, lambda: clock.ns)
+                policy = Arbiter(lambda: clock.mono, lambda: clock.ns, require_waypoint_gps=True)
+                policy.autonomy((0, 0, 0), (0, 0, 0), clock.ns, frame.fix_interval)
                 self.assertTrue(policy.feedback(STOPPED, (0.0, 0.0), clock.ns))
                 self.assertTrue(policy.request_mode(Mode.AUTONOMY)[0])
                 clock.mono = 0.1
@@ -89,13 +90,15 @@ class TestStage1Waypoint(unittest.TestCase):
         feedback = probe.create_publisher(JointState, PREFIX + "/mock_feedback", 1)
         mode = probe.create_client(SetDriveMode2027, PREFIX + "/set_mode")
         probe.create_subscription(
-            TwistStamped, PREFIX + "/autonomy_cmd_vel",
+            WaypointCommand, PREFIX + "/waypoint_command",
             lambda msg: commands.append((clock.now().nanoseconds, msg)), 10)
         probe.create_subscription(
             RoverDriveCommand2027, PREFIX + "/mock_command",
             lambda msg: wheels.append(tuple(getattr(msg, field) for field in WHEEL_FIELDS)), 10)
         probe.create_subscription(
             String, PREFIX + "/status", lambda msg: statuses.append(json.loads(msg.data)), 10)
+        reset = probe.create_client(Trigger, PREFIX + "/reset_fault")
+        latitude = 38.0
         next_input = 0.0
 
         def tick(send_gps):
@@ -110,7 +113,7 @@ class TestStage1Waypoint(unittest.TestCase):
                 if send_gps:
                     fix = GPSData(status=1, course=0.0, sats=8)
                     fix.header.stamp = stamp
-                    fix.lla.x, fix.lla.y = 38.0, -110.0
+                    fix.lla.x, fix.lla.y = latitude, -110.0
                     gps.publish(fix)
             rclpy.spin_once(probe, timeout_sec=0.02)
 
@@ -127,13 +130,13 @@ class TestStage1Waypoint(unittest.TestCase):
             while time.monotonic() < until:
                 tick(send_gps)
 
-        def select(target, *, send_gps=True):
+        def select(target, *, send_gps=True, accepted=True):
             request = SetDriveMode2027.Request(mode=target)
             future = mode.call_async(request)
             wait(future.done, "mode response", send_gps=send_gps)
             response = future.result()
-            self.assertTrue(response.accepted, response.reason)
-            self.assertEqual(response.current_mode, target)
+            self.assertEqual(response.accepted, accepted, response.reason)
+            self.assertEqual(response.current_mode, target if accepted else SetDriveMode2027.Request.DISABLED)
 
         def command_moves(frame):
             return bool(frame.twist.linear.x or frame.twist.angular.z)
@@ -141,7 +144,7 @@ class TestStage1Waypoint(unittest.TestCase):
         def state_is(selected, fault=""):
             return statuses and (statuses[-1]["mode"], statuses[-1]["fault"]) == (selected, fault)
 
-        def verify_stopped_window(selected, *, send_gps, duration, expect_motion_command):
+        def verify_stopped_window(selected, *, send_gps, duration, expect_motion_command, fault=""):
             command_index = len(commands)
             output_index = len(wheels)
             status_index = len(statuses)
@@ -152,14 +155,21 @@ class TestStage1Waypoint(unittest.TestCase):
             self.assertGreater(len(wheels), output_index)
             self.assertTrue(all(value == STOPPED for value in wheels[output_index:]))
             self.assertGreater(len(statuses), status_index)
-            self.assertTrue(all(s["mode"] == selected and s["fault"] == ""
-                                for s in statuses[status_index:]))
+            self.assertTrue(all(s["mode"] == selected and s["fault"] == fault
+                                for s in statuses[status_index:]),
+                            [(s["mode"], s["fault"]) for s in statuses[status_index:]])
 
         try:
             wait(lambda: mode.service_is_ready() and gps.get_subscription_count() == 1
                  and feedback.get_subscription_count() == 1 and state_is("DISABLED")
-                 and commands and command_moves(commands[-1][1]) and wheels,
-                 "mock nodes and a live waypoint request")
+                 and statuses[-1]["feedback_fresh"] and commands and commands[-1][1].fix_interval == 0
+                 and wheels and wheels[-1] == STOPPED,
+                 "startup without GPS", send_gps=False)
+            select(SetDriveMode2027.Request.AUTONOMY, send_gps=False, accepted=False)
+            wait(lambda: commands[-1][1].fix_interval and command_moves(commands[-1][1]),
+                 "live waypoint request while disabled")
+            self.assertNotIn(PREFIX + "/autonomy_cmd_vel", dict(
+                probe.get_subscriber_names_and_types_by_node(*ARBITER)))
             self.assertEqual(
                 set(probe.get_node_names_and_namespaces()),
                 {FOLLOWER, ARBITER, ("stage1_waypoint_test", "/")},
@@ -168,7 +178,7 @@ class TestStage1Waypoint(unittest.TestCase):
             self.assertEqual(
                 {name: types for name, types in probe.get_publisher_names_and_types_by_node(*FOLLOWER)
                  if name not in infrastructure},
-                {PREFIX + "/autonomy_cmd_vel": ["geometry_msgs/msg/TwistStamped"]},
+                {PREFIX + "/waypoint_command": ["cross_pkg_messages/msg/WaypointCommand"]},
             )
             self.assertEqual(
                 {name for name, _ in probe.get_publisher_names_and_types_by_node(*ARBITER)}
@@ -184,15 +194,31 @@ class TestStage1Waypoint(unittest.TestCase):
             select(SetDriveMode2027.Request.AUTONOMY)
             wait(lambda: state_is("AUTONOMY") and all(speed > 0 for speed in wheels[-1]),
                  "mock motion after explicit enable")
-            wait(lambda: not command_moves(commands[-1][1]) and wheels[-1] == STOPPED
-                 and state_is("AUTONOMY"), "GPS loss to stamped zero and stopped wheels",
-                 send_gps=False, timeout=0.8)
-            verify_stopped_window("AUTONOMY", send_gps=False, duration=0.65,
+            interval = commands[-1][1].fix_interval
+            latitude = 38.001
+            wait(lambda: not command_moves(commands[-1][1]) and wheels[-1] == STOPPED,
+                 "arrival with healthy GPS")
+            verify_stopped_window("AUTONOMY", send_gps=True, duration=0.65,
                                   expect_motion_command=False)
+            self.assertEqual(commands[-1][1].fix_interval, interval)
+            latitude = 38.0
+            wait(lambda: all(v > 0 for v in wheels[-1]), "motion before dropout")
+            wait(lambda: not command_moves(commands[-1][1]) and wheels[-1] == STOPPED
+                 and state_is("DISABLED", "GPS_LOSS") and commands[-1][1].fix_interval == 0,
+                 "GPS loss latched with follower still publishing",
+                 send_gps=False, timeout=0.8)
+            verify_stopped_window("DISABLED", send_gps=False, duration=0.65,
+                                  expect_motion_command=False, fault="GPS_LOSS")
 
-            select(SetDriveMode2027.Request.DISABLED, send_gps=False)
-            wait(lambda: state_is("DISABLED"), "acknowledged disabled mode", send_gps=False)
-            wait(lambda: command_moves(commands[-1][1]), "GPS recovery at the follower")
+            wait(lambda: command_moves(commands[-1][1]), "GPS recovery without a service call")
+            self.assertNotEqual(commands[-1][1].fix_interval, interval)
+            verify_stopped_window("DISABLED", send_gps=True, duration=0.65,
+                                  expect_motion_command=True, fault="GPS_LOSS")
+            select(SetDriveMode2027.Request.AUTONOMY, accepted=False)
+            future = reset.call_async(Trigger.Request())
+            wait(future.done, "explicit reset")
+            self.assertTrue(future.result().success)
+            wait(lambda: state_is("DISABLED"), "reset acknowledged")
             verify_stopped_window("DISABLED", send_gps=True, duration=0.3,
                                   expect_motion_command=True)
             select(SetDriveMode2027.Request.AUTONOMY)
@@ -205,7 +231,7 @@ class TestStage1Waypoint(unittest.TestCase):
             follower = proc_info["WaypointFollower_node"]
             self.assertEqual(Path(follower.cmd[0]).name, "WaypointFollower_node")
             os.kill(follower.pid, signal.SIGINT)
-            wait(lambda: probe.count_publishers(PREFIX + "/autonomy_cmd_vel") == 0
+            wait(lambda: probe.count_publishers(PREFIX + "/waypoint_command") == 0
                  and state_is("DISABLED", "COMMAND_TIMEOUT") and wheels[-1] == STOPPED
                  and statuses[-1]["feedback_fresh"],
                  "follower shutdown and command timeout with healthy mock feedback",

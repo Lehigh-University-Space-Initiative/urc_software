@@ -23,6 +23,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RoverDriveCommand2027.msg"
   "srv/SetDriveMode2027.srv"
   "msg/GPSData.msg"
+  "msg/WaypointCommand.msg"
   "msg/ArmInputRaw.msg"
   "msg/RoverComputerArmCMD.msg"
   DEPENDENCIES std_msgs geometry_msgs

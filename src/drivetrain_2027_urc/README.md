@@ -30,11 +30,20 @@ mock feedback on `/dcs_stage1/mock_feedback`. Stamp both inputs using system
 time. The arbiter starts disabled and requires an explicit autonomy request
 on `/dcs_stage1/set_mode`.
 
-The follower stamps each command from system time at its control decision and
-publishes `TwistStamped` on `/dcs_stage1/autonomy_cmd_vel`. GPS dropout produces
-a stream of zero requests. If the follower stops publishing while autonomy is
-enabled and feedback stays fresh, the arbiter stops and latches
-`COMMAND_TIMEOUT`. GPS recovery leaves mode selection to the arbiter.
+The follower sends each stamped decision and its GPS fix interval together on
+`/dcs_stage1/waypoint_command`. Zero identifies an unusable fix. A new interval
+begins after expiry, an invalid fix, or a backward clock jump. Reacquiring GPS
+can repeat a fix timestamp. The interval ID still changes, even if the arbiter
+missed every intervening zero decision.
+
+Waypoint autonomy requires a fresh healthy decision and stopped, centered mock
+feedback. Arrival within the target radius keeps autonomy enabled. During active
+autonomy, GPS loss or a changed interval stops wheel requests and latches
+`GPS_LOSS`. GPS restoration alone leaves the wheels stopped. Reset the fault,
+then explicitly select autonomy with fresh post-disarm evidence. Motion requires
+a subsequent command. Follower silence with healthy feedback still latches
+`COMMAND_TIMEOUT`. The standalone launch accepts synthetic stamped velocity
+commands without a GPS requirement.
 
 ## ROS interface
 
@@ -44,6 +53,7 @@ All paths below are under `/dcs_stage1`:
 |---|---|---|
 | manual_command | cross_pkg_messages/RoverDriveCommand2027 | Four wheel rad/s, FL/FR steering joint rad |
 | autonomy_cmd_vel | geometry_msgs/TwistStamped | Body-frame linear.x m/s and angular.z rad/s only |
+| waypoint_command | cross_pkg_messages/WaypointCommand | Waypoint launch only: stamped velocity and GPS interval ID |
 | gps_data | cross_pkg_messages/GPSData | Synthetic, system-time-stamped GPS for the opt-in waypoint follower |
 | mock_feedback | sensor_msgs/JointState | Explicitly synthetic four-wheel/two-steering state |
 | emergency_stop | std_msgs/Bool | Mock software interlock; true latches a fault |

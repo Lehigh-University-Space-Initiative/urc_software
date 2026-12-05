@@ -14,6 +14,7 @@ if(BUILD_TESTING)
     RESULT_FILE "${CMAKE_CURRENT_BINARY_DIR}/test_results/${PROJECT_NAME}/core.xunit.xml"
     TIMEOUT 60)
   add_launch_test(test/test_stage1_launch.py TIMEOUT 90)
+  add_launch_test(test/test_waypoint_clock_rewind.py TIMEOUT 60)
   add_launch_test(test/test_stage1_waypoint_launch.py TIMEOUT 90)
 endif()
 ament_package()

@@ -10,15 +10,17 @@
  *
  * Publishes:
  *   cmd_vel (geometry_msgs/Twist) by default, or cmd_vel_stamped (geometry_msgs/TwistStamped)
+ *   waypoint_command (cross_pkg_messages/WaypointCommand) in the opt-in waypoint mock launch
  *   linear.x is forward speed in m/s; angular.z is counterclockwise yaw rate in rad/s
  *
  * Parameters:
  *   target_lat, target_lon (degrees) - the waypoint; arrival_radius_m (meters) - how close counts as arrived
- *   publish_stamped_cmd_vel - startup-only system-time output for the Stage 1 mock launch
+ *   publish_stamped_cmd_vel - startup-only system-time TwistStamped output
+ *   publish_waypoint_command - include GPS continuity for the Stage 1 waypoint mock
  *
  * How it connects to the system:
  *   - In simulation, fake_gps_node.py reads this node's cmd_vel and publishes where the rover would be
- *   - The Stage 1 mock launch routes stamped commands to /dcs_stage1/autonomy_cmd_vel
+ *   - The Stage 1 mock launch routes stamped commands to /dcs_stage1/waypoint_command
  *   - On the rover, cmd_vel goes to DriveTrainManager, which turns with angular.y in deg/s instead of angular.z
  *   - So on real hardware this node's turn commands are currently ignored (see "Known integration issues" in the README)
  *
@@ -28,6 +30,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "cross_pkg_messages/msg/gps_data.hpp"
+#include "cross_pkg_messages/msg/waypoint_command.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -36,6 +39,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <vector>
 
 namespace {
@@ -211,11 +215,22 @@ int main(int argc, char** argv)
     outputMode.read_only = true;
     const bool publishStamped =
         node->declare_parameter("publish_stamped_cmd_vel", false, outputMode);
+    const bool publishWaypoint =
+        node->declare_parameter("publish_waypoint_command", false, outputMode);
+    if (publishStamped && publishWaypoint) {
+        RCLCPP_ERROR(node->get_logger(), "Select only one stamped output format");
+        return 1;
+    }
     const auto parameterCallback = node->add_on_set_parameters_callback(validateParameterUpdate);
 
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmdVelPublisher;
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr stampedPublisher;
-    if (publishStamped) {
+    using WaypointCommand = cross_pkg_messages::msg::WaypointCommand;
+    rclcpp::Publisher<WaypointCommand>::SharedPtr waypointPublisher;
+    if (publishWaypoint) {
+        waypointPublisher = node->create_publisher<WaypointCommand>("waypoint_command", 1);
+    }
+    else if (publishStamped) {
         stampedPublisher =
             node->create_publisher<geometry_msgs::msg::TwistStamped>("cmd_vel_stamped", 1);
     }
@@ -230,6 +245,8 @@ int main(int argc, char** argv)
     cross_pkg_messages::msg::GPSData latestGPS;
     SteadyClock::time_point fixDeadline{};
     std::int64_t newestStamp = 0;
+    // Seed once per producer so a quick process restart also gets a different interval.
+    std::uint64_t intervalId = publishWaypoint ? std::mt19937_64(std::random_device{}())() : 0;
     auto lastControlTime = controlClock->now();
     auto readControlTime = [&]() {
         const auto now = controlClock->now();
@@ -257,6 +274,9 @@ int main(int argc, char** argv)
             if (age >= kGpsMaxAge) {
                 return;
             }
+            const bool continuous =
+                receivedAt < fixDeadline &&
+                std::chrono::nanoseconds(now.nanoseconds() - newestStamp) < kGpsMaxAge;
             newestStamp = stampNs;
             if (msg.status != kValidFixStatus || msg.sats <= 0 ||
                 !validCoordinates(msg.lla.x, msg.lla.y) || !std::isfinite(msg.course)) {
@@ -264,17 +284,33 @@ int main(int argc, char** argv)
                 return;
             }
             // Preserve the acquisition age while using a steady clock to expire the fix.
+            if (!continuous && ++intervalId == 0) {
+                ++intervalId; // Zero is reserved for a missing fix.
+            }
             latestGPS = msg;
             fixDeadline = receivedAt + (kGpsMaxAge - age);
         });
 
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
     rclcpp::WallRate loop_rate(10);
     while (rclcpp::ok()) {
-        rclcpp::spin_some(node);
+        if (publishWaypoint) {
+            // Drain fixes received between decisions, including an invalid fix followed by recovery.
+            executor.spin_all(std::chrono::milliseconds(5));
+        }
+        else {
+            executor.spin_some();
+        }
         // Capture the command's decision time before computing it or writing logs.
         const auto now = readControlTime();
         // Source age also limits the lifetime when simulated ROS time advances faster than wall time.
         const auto fixAge = std::chrono::nanoseconds(now.nanoseconds() - newestStamp);
+
+        const bool gpsFresh = SteadyClock::now() < fixDeadline && fixAge < kGpsMaxAge;
+        if (!gpsFresh) {
+            fixDeadline = {};
+        }
 
         const double targetLat = node->get_parameter("target_lat").as_double();
         const double targetLon = node->get_parameter("target_lon").as_double();
@@ -285,7 +321,7 @@ int main(int argc, char** argv)
             RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 2000,
                                  "Waiting for a valid waypoint and arrival radius");
         }
-        else if (SteadyClock::now() >= fixDeadline || fixAge >= kGpsMaxAge) {
+        else if (!gpsFresh) {
             RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 2000,
                                  "Waiting for a fresh valid GPS fix");
         }
@@ -313,7 +349,15 @@ int main(int argc, char** argv)
             }
         }
 
-        if (stampedPublisher) {
+        if (waypointPublisher) {
+            WaypointCommand decision;
+            decision.header.stamp = now;
+            decision.header.frame_id = "base_link";
+            decision.twist = cmd;
+            decision.fix_interval = gpsFresh ? intervalId : 0;
+            waypointPublisher->publish(decision);
+        }
+        else if (stampedPublisher) {
             geometry_msgs::msg::TwistStamped stamped;
             stamped.header.stamp = now;
             stamped.header.frame_id = "base_link";
