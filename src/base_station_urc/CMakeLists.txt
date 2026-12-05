@@ -42,6 +42,7 @@ include_directories(
 add_executable(JoyMapper_node src/joyMapper/joyMapper.cpp)
 ament_target_dependencies(JoyMapper_node
   rclcpp
+  cross_pkg_messages
   std_msgs
   sensor_msgs
   image_transport

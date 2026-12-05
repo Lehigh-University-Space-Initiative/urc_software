@@ -3,16 +3,18 @@
  * JoyMapper node: turns two joysticks into a whole-rover drive command (tank-style driving)
  *
  * Runs on: the base station laptop
- * Started by: base_station_launch.py (run modes "base_station" and "hootl")
+ * Started by: base_station_launch.py, or optionally by stage1_waypoint_mock.launch.py
  *
  * Subscribes:
- *   joy0, joy1 (sensor_msgs/Joy) - one joystick each, published by the two joy_node drivers in the launch file
+ *   joy0, joy1 (sensor_msgs/Joy) - drivers in the base-station launch, synthetic inputs in Stage 1
  *
  * Publishes:
  *   cmd_vel (geometry_msgs/Twist) - linear.x forward speed (m/s), angular.y turn rate (deg/s)
+ *   manual_command (cross_pkg_messages/RoverDriveCommand2027) - exclusive Stage 1 mock output
  *
  * Parameters:
  *   swap_joysticks (bool, default true) - swap which joystick drives which side (the GUI's Telemetry panel toggles this)
+ *   publish_stage1_manual (bool, startup only, default false) - select the mock output
  *
  * How it connects to the system:
  *   - Each joystick's forward/back axis drives one side of the rover, like a tank
@@ -20,6 +22,7 @@
  *   - Turn rate goes in angular.y because this code treats +Y as "up" (the ROS standard uses angular.z; see the README)
  */
 #include <rclcpp/rclcpp.hpp>
+#include <cross_pkg_messages/msg/rover_drive_command2027.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <sensor_msgs/msg/joy.hpp>
 
@@ -36,6 +39,8 @@ using SteadyClock = std::chrono::steady_clock;
 constexpr auto kInputMaxAge = std::chrono::milliseconds(250);
 constexpr auto kWatchdogPeriod = std::chrono::milliseconds(25);
 constexpr std::size_t kDriveAxis = 1;
+constexpr double kMockFullStickWheelSpeed = 4.0; // Wheel rad/s, Stage 1 mock mapping only.
+using ManualCommand = cross_pkg_messages::msg::RoverDriveCommand2027;
 
 struct StickState {
     float axis = 0.0F;
@@ -67,8 +72,15 @@ public:
             "joy1", 10,
             [this](const sensor_msgs::msg::Joy& msg) { receiveInput(sticks_[1], msg); });
 
-        // System: DriveTrainManager on the main computer subscribes to this
-        drive_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
+        rcl_interfaces::msg::ParameterDescriptor outputMode;
+        outputMode.read_only = true;
+        if (this->declare_parameter("publish_stage1_manual", false, outputMode)) {
+            manual_pub_ = this->create_publisher<ManualCommand>("manual_command", 1);
+        }
+        else {
+            // System: DriveTrainManager on the main computer subscribes to this.
+            drive_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
+        }
 
         this->declare_parameter("swap_joysticks", true);
         watchdog_ = this->create_wall_timer(kWatchdogPeriod,
@@ -85,7 +97,12 @@ private:
         acceptAfterNs_ = nowNs;
         if (ready_) {
             ready_ = false;
-            drive_pub_->publish(geometry_msgs::msg::Twist{});
+            if (manual_pub_) {
+                sendManual(0.0, 0.0, nowNs);
+            }
+            else {
+                drive_pub_->publish(geometry_msgs::msg::Twist{});
+            }
         }
     }
 
@@ -97,7 +114,8 @@ private:
     /// Check both inputs before a callback can replace an expired sample.
     std::int64_t checkWatchdog(SteadyClock::time_point now)
     {
-        const auto nowNs = this->now().nanoseconds();
+        // System: The Stage 1 arbiter compares source stamps against system time.
+        const auto nowNs = (manual_pub_ ? systemClock_.now() : this->now()).nanoseconds();
         if (nowNs < lastClockNs_) {
             inhibit(nowNs);
             sticks_ = {}; // The old stamps belong to the previous clock epoch.
@@ -148,15 +166,23 @@ private:
             }
             return;
         }
-        sendCommand();
+        sendCommand(nowNs);
     }
 
-    /// Publish the legacy tank-drive mapping using the latest valid axes.
-    void sendCommand()
+    /// Publish a mock request stamped at the decision that produced it.
+    void sendManual(double left, double right, std::int64_t nowNs)
     {
-        // Rover-centric coordinate system: +X is rover front, +Y is rover top, right handed
-        geometry_msgs::msg::Twist cmd;
+        ManualCommand cmd;
+        cmd.header.stamp = rclcpp::Time(nowNs, RCL_SYSTEM_TIME);
+        cmd.header.frame_id = "base_link";
+        cmd.front_left_velocity = cmd.rear_left_velocity = left;
+        cmd.front_right_velocity = cmd.rear_right_velocity = right;
+        manual_pub_->publish(cmd); // Both front steering requests default to zero.
+    }
 
+    /// Apply the selected output mapping using the latest valid axes.
+    void sendCommand(std::int64_t nowNs)
+    {
         auto joy_left = sticks_[0].axis;
         auto joy_right = sticks_[1].axis;
 
@@ -165,6 +191,14 @@ private:
             std::swap(joy_left, joy_right);
         }
 
+        if (manual_pub_) {
+            sendManual(-joy_left * kMockFullStickWheelSpeed, -joy_right * kMockFullStickWheelSpeed,
+                       nowNs);
+            return;
+        }
+
+        // Rover-centric coordinate system: +X is rover front, +Y is rover top, right handed
+        geometry_msgs::msg::Twist cmd;
         // Both sticks forward drives straight; one forward and one back spins in place
         cmd.linear.x = (joy_left + joy_right) / 2 * linearSensativity;
         cmd.angular.y = (joy_right - joy_left) / 2 * angularSensativity;
@@ -175,7 +209,9 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy0_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy1_sub_;
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr drive_pub_;
+    rclcpp::Publisher<ManualCommand>::SharedPtr manual_pub_;
     rclcpp::TimerBase::SharedPtr watchdog_;
+    rclcpp::Clock systemClock_{RCL_SYSTEM_TIME};
 
     std::array<StickState, 2> sticks_{};
     std::int64_t lastClockNs_ = 0;
