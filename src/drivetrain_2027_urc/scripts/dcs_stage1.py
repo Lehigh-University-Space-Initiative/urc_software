@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Software-only ROS adapter. Publishes mock commands, never controller/CAN output.
 
-Manual input: RoverDriveCommand2027. Autonomous input: standard TwistStamped.
+Manual input: RoverDriveCommand2027. Autonomous input: TwistStamped or opt-in WaypointCommand.
 All stamped inputs use synchronized system time; watchdogs use monotonic time.
 Only the explicit mock feedback topic is consumed. No physical enable exists.
 """
 import json
 
 import rclpy
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from cross_pkg_messages.msg import RoverDriveCommand2027
+from cross_pkg_messages.msg import RoverDriveCommand2027, WaypointCommand
 from cross_pkg_messages.srv import SetDriveMode2027
 from geometry_msgs.msg import TwistStamped
 from sensor_msgs.msg import JointState
@@ -36,12 +37,19 @@ def stamp_ns(header):
 class Stage1(Node):
     def __init__(self):
         super().__init__("dcs_stage1_mock_arbiter")
-        self.policy = Arbiter()
+        waypoint = self.declare_parameter(
+            "require_waypoint_gps", False, ParameterDescriptor(read_only=True)).value
+        self.policy = Arbiter(require_waypoint_gps=waypoint)
         self.system_clock = Clock(clock_type=ClockType.SYSTEM_TIME)
         self.output = self.create_publisher(RoverDriveCommand2027, PREFIX + "/mock_command", 1)
         self.state = self.create_publisher(String, PREFIX + "/status", 1)
         self.manual_sub = self.create_subscription(RoverDriveCommand2027, PREFIX + "/manual_command", self.manual, 1)
-        self.auto_sub = self.create_subscription(TwistStamped, PREFIX + "/autonomy_cmd_vel", self.autonomy, 1)
+        if waypoint:
+            self.auto_sub = self.create_subscription(
+                WaypointCommand, PREFIX + "/waypoint_command", self.autonomy, 1)
+        else:
+            self.auto_sub = self.create_subscription(
+                TwistStamped, PREFIX + "/autonomy_cmd_vel", self.autonomy, 1)
         self.feedback_sub = self.create_subscription(JointState, PREFIX + "/mock_feedback", self.feedback, 1)
         self.emergency_sub = self.create_subscription(Bool, PREFIX + "/emergency_stop", self.emergency, 1)
         self.mode_service = self.create_service(SetDriveMode2027, PREFIX + "/set_mode", self.set_mode)
@@ -64,7 +72,8 @@ class Stage1(Node):
 
     def autonomy(self, msg):
         self.policy.autonomy((msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z),
-                             (msg.twist.angular.x, msg.twist.angular.y, msg.twist.angular.z), stamp_ns(msg.header))
+                             (msg.twist.angular.x, msg.twist.angular.y, msg.twist.angular.z), stamp_ns(msg.header),
+                             getattr(msg, "fix_interval", None))
         self.publish()
 
     def feedback(self, msg):

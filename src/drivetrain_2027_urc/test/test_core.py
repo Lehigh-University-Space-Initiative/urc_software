@@ -410,6 +410,32 @@ class TestPolicy(unittest.TestCase):
         self.assertFalse(self.policy.request_mode(99)[0])
         self.assert_disarmed("INVALID_MODE")
 
+    def test_waypoint_enable_requires_fresh_post_disarm_evidence(self):
+        self.policy = Arbiter(lambda: self.clock.mono, lambda: self.clock.ns,
+                              require_waypoint_gps=True)
+
+        def waypoint(interval, stamp=None):
+            return self.policy.autonomy((0.108, 0, 0), (0, 0, 0),
+                                        self.clock.stamp() if stamp is None else stamp, interval)
+
+        self.feedback()
+        self.assertFalse(self.policy.request_mode(Mode.AUTONOMY)[0])
+        waypoint(71)
+        self.advance_feedback(0.51)
+        self.assertFalse(self.policy.request_mode(Mode.AUTONOMY)[0])
+        old = self.clock.stamp()
+        waypoint(71)
+        self.assertTrue(self.policy.request_mode(Mode.AUTONOMY)[0])
+        self.assertFalse(waypoint(0, old))
+        self.assertEqual((self.policy.mode, self.policy.fault), (Mode.AUTONOMY, ""))
+        self.assertTrue(waypoint(71))
+        self.assertFalse(waypoint(72))
+        self.assert_disarmed("GPS_LOSS")
+        self.feedback()
+        self.assertTrue(self.policy.reset_fault()[0])
+        self.assertFalse(self.policy.request_mode(Mode.AUTONOMY)[0])
+        self.assertTrue(self.policy.request_mode(Mode.MANUAL)[0])
+
     def test_wall_clock_jump_cannot_extend_existing_lease(self):
         self.arm()
         self.manual()

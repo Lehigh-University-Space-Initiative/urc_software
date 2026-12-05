@@ -56,9 +56,13 @@ class Arbiter:
 
     physical_outputs_enabled = False  # Informational invariant, never a hardware enable.
 
-    def __init__(self, monotonic=time.monotonic, system_ns=time.time_ns):
+    def __init__(self, monotonic=time.monotonic, system_ns=time.time_ns, *, require_waypoint_gps=False):
         self.monotonic = monotonic
         self.system_ns = system_ns
+        self.require_waypoint_gps = require_waypoint_gps
+        self.fix_interval = 0
+        self.waypoint_stamp = 0
+        self.waypoint_deadline = 0.0
         self.mode = Mode.DISABLED
         self.fault = ""
         self.emergency_active = False
@@ -159,6 +163,11 @@ class Arbiter:
             return False, "Stop and verify wheels before changing mode"
         if requested == Mode.AUTONOMY and not self.centered():
             return False, "Center both front joints and verify feedback first"
+        if requested == Mode.AUTONOMY and self.require_waypoint_gps:
+            if (not self.fix_interval or self.waypoint_stamp <= self.disarm_stamp
+                    or self.monotonic() >= self.waypoint_deadline
+                    or not 0 <= (self.system_ns() - self.waypoint_stamp) / 1e9 < LEASE):
+                return False, "Fresh waypoint GPS required"
         self.mode = requested
         self.mode_epoch = self.system_ns()
         self.command_deadline = self.monotonic() + LEASE
@@ -200,15 +209,40 @@ class Arbiter:
     def manual(self, command, stamp):
         return self._accept(command, stamp, "manual", Mode.MANUAL)
 
-    def autonomy(self, linear, angular, stamp):
+    def autonomy(self, linear, angular, stamp, fix_interval=None):
         self.poll()
         # Twist axes are x-forward / z-yaw only. Reject the legacy angular.y convention.
-        if (len(linear) != 3 or len(angular) != 3 or not finite((*linear, *angular))
-                or any(v != 0.0 for v in (linear[1], linear[2], angular[0], angular[1]))):
+        axes_valid = (len(linear) == 3 and len(angular) == 3 and finite((*linear, *angular))
+                      and all(v == 0.0 for v in (linear[1], linear[2], angular[0], angular[1])))
+        if not axes_valid:
             if self.mode == Mode.AUTONOMY:
                 self.trip("INVALID_AUTONOMY_AXES")
+            elif self.require_waypoint_gps and self.waypoint_stamp < stamp <= self.system_ns():
+                self.waypoint_stamp = stamp
+                self.fix_interval = 0
             return False
-        return self._accept(skid_steer(linear[0], angular[2]), stamp, "autonomy", Mode.AUTONOMY)
+        command = skid_steer(linear[0], angular[2])
+        if self.require_waypoint_gps:
+            now = self.system_ns()
+            if self.mode != Mode.AUTONOMY:
+                # Health evidence may qualify a later enable, but cannot renew a command.
+                if _valid_stamp(stamp, now) and stamp > self.waypoint_stamp:
+                    self.waypoint_stamp = stamp
+                    self.waypoint_deadline = self.monotonic() + LEASE - (now - stamp) / 1e9
+                    self.fix_interval = fix_interval if all(
+                        abs(v) <= MAX_MOCK_WHEEL_SPEED for v in command.wheels) else 0
+                return False
+            if (self.last_stamp["autonomy"] <= self.mode_epoch
+                    and _valid_stamp(stamp, now) and stamp <= self.waypoint_stamp):
+                return False  # Queued before the evidence used to enable.
+            if self._stamp_deadline(stamp, "autonomy", now) is None:
+                self.trip("INVALID_OR_STALE_AUTONOMY")
+                return False
+            if fix_interval != self.fix_interval or not fix_interval:
+                self.trip("GPS_LOSS")
+                self.fix_interval = 0
+                return False
+        return self._accept(command, stamp, "autonomy", Mode.AUTONOMY)
 
     def poll(self):
         return self._poll_at(self.monotonic())
