@@ -19,3 +19,11 @@ jobs:
     
     - name: Build the Docker image
       run: ./softwareUpdate/dockerBuild.sh 
+
+    - name: Verify receive-only observer on an isolated virtual CAN bus
+      run: |
+        sudo modprobe vcan
+        docker run --rm --network none --cap-add NET_ADMIN \
+          -v "$PWD/src/drivetrain_2027_urc/test:/tests:ro" --entrypoint bash urc_software -c '
+            source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
+            python3 -m pytest -s -v -p no:cacheprovider /tests/test_can_feedback_vcan.py'

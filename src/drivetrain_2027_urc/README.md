@@ -135,6 +135,26 @@ or injected publisher can invalidate these software assurances. The emergency
 input is not a physical emergency stop. A future hardware backend needs separate
 independent output inhibition and a validated safety/feedback contract.
 
-Stopping point: Stage 1 arbitration and mock verification only. No changes to
+Stage 1 scope: Stage 1 arbitration and mock verification only. No changes to
 CANDriver, MotorManager, SPARK firmware, motor configuration, physical launches,
 existing Gazebo controllers, or shutdown supervision are authorized by this package.
+
+## Phase 2 receive-only observer
+
+Run `ros2 run drivetrain_2027_urc can_feedback.py` explicitly on a 64-bit Linux host
+with an already configured can0. The observer reads existing broadcasts and publishes
+`/drivetrain_2027/can_feedback` independently of all Stage 1 inputs and launch modes.
+It never brings up the link, requests status frames, or sends heartbeats or motor commands.
+
+Bus 0 IDs 1–4 report Status 1 motor-shaft RPM in left-front, left-rear, right-front,
+right-rear order. IDs 5 and 6 report Status 5 absolute encoder revolutions for left
+and right front steering. These layouts assume the pre-2025 SPARK MAX protocol used
+by the shared driver. Each signal is missing until observed, fresh below one second,
+and stale thereafter. The last valid raw value and its receive age remain visible when
+stale. Missing/down interfaces are reported in the interface field. A fresh zero is
+a measured reading. This diagnostic threshold does not qualify motion or prove calibration.
+
+The virtual-bus test requires a private Linux network namespace with vcan support
+and no existing can0. Its injector and capture cover startup through shutdown.
+Verify wiring, firmware, broadcast settings, encoder calibration, and the adapter's
+listen-only / acknowledgment behavior separately on the bench.

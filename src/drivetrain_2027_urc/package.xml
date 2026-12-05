@@ -2,10 +2,11 @@
 <package format="3">
   <name>drivetrain_2027_urc</name>
   <version>0.1.0</version>
-  <description>Software-only 2027 DCS arbitration and mock safety verification</description>
+  <description>2027 mock drivetrain arbitration and opt-in receive-only CAN diagnostics</description>
   <maintainer email="rek429@lehigh.edu">Redoyan Kobir</maintainer>
   <license>TODO</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>cross_pkg_messages</exec_depend>

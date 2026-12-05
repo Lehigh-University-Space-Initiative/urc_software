@@ -127,6 +127,7 @@ first-party code publishes or subscribes to (each source file's header repeats i
 | `/dcs_stage1/manual_command` | `RoverDriveCommand2027` | `JoyMapper` (opt-in) or synthetic test input | Stage 1 mock arbiter |
 | `/dcs_stage1/autonomy_cmd_vel` | `geometry_msgs/TwistStamped` | Synthetic test input | Standalone Stage 1 mock arbiter |
 | `/dcs_stage1/waypoint_command` | `WaypointCommand` | Waypoint follower in opt-in waypoint launch | Stage 1 waypoint mock arbiter |
+| `/drivetrain_2027/can_feedback` | `diagnostic_msgs/DiagnosticArray` | Standalone bus-0 observer (opt-in) | Diagnostic consumers |
 | `/dcs_stage1/*` | various (see package README) | `drivetrain_2027_urc` (mock only) | `drivetrain_2027_urc` |
 | `behavior_command` | `std_msgs/String` | *nobody yet* (speech recognizer planned) | `BehaviorController` |
 | `person_position` | `geometry_msgs/Point` | *nobody yet* (person tracker planned) | `BehaviorController` |
@@ -157,7 +158,7 @@ urc_software/
 │   ├── moveit_config_urc/     # MoveIt Setup Assistant output for the 2-DOF arm
 │   ├── navigation_urc/        # GNSS waypoint following and navigation testing
 │   ├── voice_commands_urc/    # Voice-command behavior state machine (stay/come/follow/fetch)
-│   ├── drivetrain_2027_urc/   # 2027 4-wheel drivetrain: mode arbitration, mock only (no hardware output)
+│   ├── drivetrain_2027_urc/   # 2027 4-wheel drivetrain: mock arbitration and standalone receive-only CAN observer
 │   ├── rover_sim_urc/         # Gazebo simulation of the 2027 rover (opt-in; needs Gazebo)
 │   ├── cross_pkg_messages_urc/# Custom ROS 2 message definitions (package: cross_pkg_messages)
 │   ├── shared_code/           # CAN driver, SparkMax, PID, MotorManager (shared by rover pkgs)
