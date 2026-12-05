@@ -200,18 +200,18 @@ class TestCombinedMock(unittest.TestCase):
 
     def handoff_feedback(self, target):
         self.feedback_wheels = None
-        delayed = self.sample_feedback(STOPPED, steer=0.01)
+        delayed = self.sample_feedback(STOPPED, steer=0.0078125)
         self.select(DISABLED)
         self.wait(lambda: self.state_is("DISABLED") and self.wheel_is(STOPPED),
                   "stopped output after disabling the previous mode")
         self.feedback.publish(delayed)
-        self.wait(lambda: self.output[-1].front_left_steering == 0.01,
+        self.wait(lambda: self.output[-1].front_left_steering == 0.0078125,
                   "receipt of the stopped sample stamped before disarm")
         self.select(target, reason="stamped after disarm")
-        self.feedback_wheels = (0.5,) * 4
-        self.observe(0.10)
+        self.feedback.publish(self.sample_feedback((0.5,) * 4, steer=0.015625))
+        self.wait(lambda: self.output[-1].front_left_steering == 0.015625,
+                  "receipt of the post-disarm moving sample")
         self.select(target, reason="verify wheels")
-        self.feedback_wheels = None
         if target == AUTONOMY:
             self.latitude = 38.001
             since = len(self.waypoints)
@@ -223,10 +223,10 @@ class TestCombinedMock(unittest.TestCase):
             since = len(self.manual_frames)
             self.wait(lambda: any(wheels(frame) == STOPPED for frame in self.manual_frames[since:]),
                       "fresh neutral manual decision")
-        self.feedback.publish(self.sample_feedback(STOPPED, steer=0.005))
-        # In DISABLED, the mock output echoes feedback steering, so this marker
-        # confirms receipt of this particular fresh, stopped sample.
-        self.wait(lambda: self.output[-1].front_left_steering == 0.005,
+        self.feedback.publish(self.sample_feedback(STOPPED))
+        # In DISABLED, the mock output echoes feedback steering. Its return to
+        # zero confirms receipt of the stopped sample after the moving sample.
+        self.wait(lambda: self.output[-1].front_left_steering == 0.0,
                   "receipt of fresh stopped and centered mock feedback")
         self.feedback_wheels = STOPPED
         self.select(target)
@@ -268,14 +268,15 @@ class TestCombinedMock(unittest.TestCase):
         # Send exactly one distinctive last request. Observing these wheel values
         # on mock_command proves the arbiter accepted that source frame.
         self.axes = (None, None)
-        self.observe(0.035)
+        self.send_joy(1, -0.375)
+        self.wait(lambda: self.wheel_is((1.5, 1.5, 2.0, 2.0)),
+                  "fresh left-stick input before the final request", timeout=0.10)
         source_index, output_index = len(self.manual_frames), len(self.output)
-        sentinel = (1.0, 1.0, 3.0, 3.0)
-        self.assertLess(self.clock.now().nanoseconds - min(self.last_joy), 120_000_000)
+        sentinel = (1.5, 1.5, 3.0, 3.0)
         self.send_joy(0, -0.75)
         self.wait(lambda: any(wheels(frame) == sentinel for frame in self.manual_frames[source_index:])
                   and self.wheel_is(sentinel) and self.state_is("MANUAL"),
-                  "distinct final accepted manual frame", timeout=0.12)
+                  "distinct final accepted manual frame", timeout=0.14)
         last_frame = self.manual_frames[-1]
         self.assertEqual(wheels(last_frame), sentinel)
         last_stamp = stamp_ns(last_frame)
@@ -296,6 +297,9 @@ class TestCombinedMock(unittest.TestCase):
                   "waypoint traffic spanning the full manual timeout")
         self.assertEqual([frame for frame in self.manual_frames[source_index:]
                           if stamp_ns(frame) >= last_stamp], [last_frame])
+        last_nonzero = max(stamp_ns(frame) for frame in self.output[output_index:]
+                           if wheels(frame) == sentinel)
+        self.assertLess(stamp_ns(first_zero) - last_nonzero, 120_000_000)
         for frame in self.output[output_index:]:
             if stamp_ns(frame) >= stamp_ns(active_output):
                 expected = sentinel if stamp_ns(frame) < stamp_ns(first_zero) else STOPPED
