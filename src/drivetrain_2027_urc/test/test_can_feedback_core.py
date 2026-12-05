@@ -47,3 +47,17 @@ def test_invalid_does_not_renew(invalid):
     readings.receive(invalid, 20, 20, STALE_NS)
     assert readings.reading(0x82051945, STALE_NS) == ("stale", 0.25, STALE_NS)
     assert len(readings.samples) == 1
+
+@pytest.mark.parametrize("jump", [-500_000_000, 500_000_000])
+def test_receive_clock_step_discards_ambiguous_interval(monkeypatch, jump):
+    from types import SimpleNamespace
+    import can_feedback
+
+    observer = SimpleNamespace(clock_offset=None)
+    mono = iter([100, 200])
+    wall = iter([10**10 + 100, 10**10 + 200 + jump])
+    monkeypatch.setattr(can_feedback.time, "monotonic_ns", lambda: next(mono))
+    monkeypatch.setattr(can_feedback.time, "time_ns", lambda: next(wall))
+    can_feedback.Observer.sample_clocks(observer)
+    with pytest.raises(OSError, match="timestamp clock changed"):
+        can_feedback.Observer.sample_clocks(observer)

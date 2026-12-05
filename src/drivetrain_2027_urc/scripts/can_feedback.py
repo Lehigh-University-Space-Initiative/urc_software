@@ -9,6 +9,7 @@ import time
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
+from rclpy.clock import Clock, ClockType
 
 from can_feedback_core import CAN_FRAME, EFF, EFF_MASK, RTR, SIGNALS, Readings
 
@@ -28,12 +29,25 @@ class Observer(Node):
         self.publisher = self.create_publisher(DiagnosticArray, "/drivetrain_2027/can_feedback", 1)
         self.readings = Readings()
         self.receiver = None
-        self.create_timer(0.1, self.poll)
+        self.clock_offset = None
+        self.create_timer(0.1, self.poll, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def close_receiver(self):
         if self.receiver is not None:
             self.receiver.close()
             self.receiver = None
+
+    def sample_clocks(self):
+        # Sample monotonic first so a scheduling pause cannot make a frame younger.
+        mono = time.monotonic_ns()
+        real = time.time_ns()
+        offset = real - mono
+        previous = self.clock_offset
+        self.clock_offset = offset
+        if previous is not None and abs(offset - previous) > 1_000_000:
+            # Closing discards frames queued across an ambiguous wall-clock step.
+            raise OSError("receive timestamp clock changed")
+        return real, mono
 
     def open_receiver(self):
         self.receiver = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
@@ -44,6 +58,7 @@ class Observer(Node):
         self.receiver.bind((INTERFACE,))
 
     def receive_batch(self):
+        self.sample_clocks()
         if self.receiver is None:
             self.open_receiver()
         flags = fcntl.ioctl(self.receiver, SIOCGIFFLAGS, struct.pack("16s24x", INTERFACE.encode()))
@@ -58,10 +73,11 @@ class Observer(Node):
             if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
                 continue
             for level, kind, stamp in ancillary:
-                if (level, kind) == (socket.SOL_SOCKET, SO_TIMESTAMPNS):
+                if ((level, kind) == (socket.SOL_SOCKET, SO_TIMESTAMPNS)
+                        and len(stamp) == TIMESPEC.size):
                     seconds, nanos = TIMESPEC.unpack(stamp)
                     self.readings.receive(data, seconds * 10**9 + nanos,
-                                          time.time_ns(), time.monotonic_ns())
+                                          *self.sample_clocks())
 
     def poll(self):
         link = "up"

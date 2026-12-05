@@ -4,6 +4,7 @@ The caller creates a private network namespace with no can0 and grants link admi
 to this test harness only. Run this file explicitly on a vcan-capable kernel.
 """
 
+import errno
 import os
 import signal
 import socket
@@ -37,12 +38,19 @@ def test_observer_lifetime():
             actual = []
             capture.setblocking(False)
 
+            link_down = False
+
             def drain():
                 while True:
                     try:
                         actual.append(capture.recv(16))
                     except BlockingIOError:
                         return
+                    except OSError as exc:
+                        if not link_down or exc.errno != errno.ENETDOWN:
+                            raise
+                        # NETDEV_DOWN is delivered once to the still-bound capture socket.
+                        continue
 
             def inject(key, value, length=8):
                 packet = struct.pack("=IB3xf4x", key, length, value)
@@ -86,9 +94,11 @@ def test_observer_lifetime():
                     field = "motor_rpm" if device <= 4 else "absolute_revolutions"
                     assert float(values[field]) == (device * -1.5 if device <= 4 else device / 8)
                 inject(0x82051945, 0.0, 2)
-                until(lambda r: all(row[1] == "stale" for row in r.values()))
+                rows = until(lambda r: all(row[1] == "stale" for row in r.values()))
+                assert rows["can0/5"][2]["absolute_revolutions"] == "0.625"
                 inject(0x82051842, 0.0)
-                until(lambda r: r["can0/2"][1] == "fresh" and r["can0/1"][1] == "stale")
+                rows = until(lambda r: r["can0/2"][1] == "fresh" and r["can0/1"][1] == "stale")
+                assert rows["can0/2"][2]["motor_rpm"] == "0.0"
 
                 # Stop the real reader, wait for the stop, then queue a unique sample.
                 proc.send_signal(signal.SIGSTOP)
@@ -100,11 +110,16 @@ def test_observer_lifetime():
                 rows = until(lambda r: r["can0/1"][2].get("motor_rpm") == "77.0")
                 assert rows["can0/1"][1] == "stale"
                 assert int(rows["can0/1"][2]["age_ns"]) >= 1_000_000_000
+                link_down = True
                 link("set", "can0", "down")
                 until(lambda r: all(x[1] == "missing" and x[2]["interface"] != "up"
                                     for x in r.values()))
                 link("set", "can0", "up")
                 until(lambda r: all(x[2]["interface"] == "up" for x in r.values()))
+                link_down = False
+                inject(0x82051946, 0.375)
+                until(lambda r: r["can0/6"][1] == "fresh" and
+                      r["can0/6"][2]["absolute_revolutions"] == "0.375")
             finally:
                 proc.send_signal(signal.SIGCONT)
                 proc.send_signal(signal.SIGINT)

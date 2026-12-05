@@ -24,6 +24,6 @@ jobs:
       run: |
         sudo modprobe vcan
         docker run --rm --network none --cap-add NET_ADMIN \
-          -v "$PWD/src/drivetrain_2027_urc/test:/tests:ro" --entrypoint bash urc_software -c '
+          -v "$PWD/src/drivetrain_2027_urc:/package:ro" --entrypoint bash urc_software -c '
             source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
-            python3 -m pytest -s -v -p no:cacheprovider /tests/test_can_feedback_vcan.py'
+            python3 -m pytest -s -v -p no:cacheprovider /package/test/test_can_feedback_core.py /package/test/test_can_feedback_vcan.py'
