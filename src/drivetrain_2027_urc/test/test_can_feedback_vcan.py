@@ -117,6 +117,8 @@ def test_observer_lifetime():
                 link("set", "can0", "up")
                 until(lambda r: all(x[2]["interface"] == "up" for x in r.values()))
                 link_down = False
+                # The injector also remained bound through the intentional link-down.
+                assert injector.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) in (0, errno.ENETDOWN)
                 inject(0x82051946, 0.375)
                 until(lambda r: r["can0/6"][1] == "fresh" and
                       r["can0/6"][2]["absolute_revolutions"] == "0.375")

@@ -41,10 +41,12 @@ class Observer(Node):
         # Sample monotonic first so a scheduling pause cannot make a frame younger.
         mono = time.monotonic_ns()
         real = time.time_ns()
-        offset = real - mono
+        # Bracket the realtime sample: preemption widens the possible offset range.
+        low, high = real - time.monotonic_ns(), real - mono
         previous = self.clock_offset
-        self.clock_offset = offset
-        if previous is not None and abs(offset - previous) > 1_000_000:
+        self.clock_offset = (low, high)
+        if previous is not None and (low > previous[1] + 1_000_000
+                                     or high < previous[0] - 1_000_000):
             # Closing discards frames queued across an ambiguous wall-clock step.
             raise OSError("receive timestamp clock changed")
         return real, mono

@@ -54,10 +54,23 @@ def test_receive_clock_step_discards_ambiguous_interval(monkeypatch, jump):
     import can_feedback
 
     observer = SimpleNamespace(clock_offset=None)
-    mono = iter([100, 200])
+    mono = iter([100, 101, 200, 201])
     wall = iter([10**10 + 100, 10**10 + 200 + jump])
     monkeypatch.setattr(can_feedback.time, "monotonic_ns", lambda: next(mono))
     monkeypatch.setattr(can_feedback.time, "time_ns", lambda: next(wall))
     can_feedback.Observer.sample_clocks(observer)
     with pytest.raises(OSError, match="timestamp clock changed"):
         can_feedback.Observer.sample_clocks(observer)
+
+
+def test_preemption_widens_clock_sample_without_invalidating_readings(monkeypatch):
+    from types import SimpleNamespace
+    import can_feedback
+
+    observer = SimpleNamespace(clock_offset=None)
+    mono = iter([100, 101, 200, 10_000_201])
+    real = iter([1_100, 10_001_200])
+    monkeypatch.setattr(can_feedback.time, "monotonic_ns", lambda: next(mono))
+    monkeypatch.setattr(can_feedback.time, "time_ns", lambda: next(real))
+    can_feedback.Observer.sample_clocks(observer)
+    assert can_feedback.Observer.sample_clocks(observer) == (10_001_200, 200)
