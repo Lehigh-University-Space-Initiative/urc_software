@@ -45,6 +45,22 @@ a subsequent command. Follower silence with healthy feedback still latches
 `COMMAND_TIMEOUT`. The standalone launch accepts synthetic stamped velocity
 commands without a GPS requirement.
 
+Add `with_joystick:=true` to the waypoint launch to start JoyMapper alongside
+the follower. Supply system-time-stamped `sensor_msgs/Joy` on
+`/dcs_stage1/joy0` and `/dcs_stage1/joy1`. With the default
+`swap_joysticks=true`, the drive axis of `joy0` controls both right wheels and
+`joy1` controls both left wheels, at -4 rad/s times the respective axis. Both
+front steering requests are zero. This is a mock mapping pending validation
+with the 2027 steering controls.
+
+JoyMapper checks each Joy sample against its 250 ms input limit and stamps
+`/dcs_stage1/manual_command` when it produces the request. Stage 1 separately
+checks the manual request's age and requires explicit mode selection. On stick
+dropout the mapper sends one zero request, then waits for fresh neutral samples
+from both sticks before accepting a new deflection. If silence outlasts the
+command lease, or if the mapper stops while MANUAL is active, Stage 1 latches
+`COMMAND_TIMEOUT`. Fresh joystick traffic cannot reset that fault or select a mode.
+
 ## ROS interface
 
 All paths below are under `/dcs_stage1`:
