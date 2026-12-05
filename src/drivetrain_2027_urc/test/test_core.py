@@ -188,6 +188,63 @@ class TestPolicy(unittest.TestCase):
         self.assertFalse(self.manual(stamp=stamp))
         self.assert_disarmed("INVALID_OR_STALE_MANUAL")
 
+    def test_opt_in_discards_unseen_pre_enable_manual_until_first_new_command(self):
+        self.policy.allow_manual_pre_enable_discard = True
+        self.arm()
+        self.assertTrue(self.manual())
+        last_accepted = self.policy.last_stamp["manual"]
+        self.assertTrue(self.policy.request_mode(Mode.DISABLED)[0])
+        queued = self.clock.stamp()
+        self.arm()
+        deadline = self.policy.command_deadline
+        for stamp in (queued, self.policy.mode_epoch):
+            self.assertFalse(self.manual(stamp=stamp))
+            self.assertEqual((self.policy.mode, self.policy.fault), (Mode.MANUAL, ""))
+            self.assertEqual(self.policy.poll().wheels, (0.0,) * 4)
+            self.assertEqual(self.policy.last_stamp["manual"], last_accepted)
+            self.assertEqual(self.policy.command_deadline, deadline)
+
+        self.assertTrue(self.manual())
+        self.assertEqual(self.policy.poll().wheels, (1.0,) * 4)
+        self.assertFalse(self.manual(stamp=queued))
+        self.assert_disarmed("INVALID_OR_STALE_MANUAL")
+
+    def test_opt_in_pre_enable_manual_still_faults_on_replay_or_bad_packet(self):
+        self.policy.allow_manual_pre_enable_discard = True
+        self.arm()
+        self.assertTrue(self.manual())
+        last_accepted = self.policy.last_stamp["manual"]
+        for prior_stamp, wheels in (
+                (last_accepted, (1.0,) * 4),
+                (last_accepted - 1, (1.0,) * 4),
+                (None, (float("nan"),) * 4),
+                (0, (1.0,) * 4)):
+            with self.subTest(stamp=prior_stamp, wheels=wheels):
+                self.assertTrue(self.policy.request_mode(Mode.DISABLED)[0])
+                queued = self.clock.stamp() if prior_stamp is None else prior_stamp
+                self.feedback()
+                self.assertTrue(self.policy.reset_fault()[0])
+                self.arm()
+                self.assertFalse(self.manual(wheels, stamp=queued))
+                self.assert_disarmed("INVALID_OR_STALE_MANUAL")
+
+    def test_opt_in_pre_enable_manual_cannot_extend_startup_lease(self):
+        self.policy.allow_manual_pre_enable_discard = True
+        queued = self.clock.stamp()
+        self.clock.advance(0.6)  # Even an expired pre-enable frame cannot influence output.
+        self.arm()
+        deadline = self.policy.command_deadline
+        for _ in range(4):
+            self.clock.advance(0.1)
+            self.feedback()
+            self.assertFalse(self.manual(stamp=queued))
+            self.assertEqual((self.policy.mode, self.policy.fault), (Mode.MANUAL, ""))
+            self.assertEqual(self.policy.command_deadline, deadline)
+        self.clock.advance(deadline - self.clock.mono)
+        self.assertTrue(self.policy.feedback_fresh())
+        self.assertFalse(self.manual(stamp=queued))
+        self.assert_disarmed("COMMAND_TIMEOUT")
+
     def test_pre_enable_autonomy_is_ignored_until_first_new_command(self):
         expired_stamp = self.clock.stamp()
         self.clock.advance(0.6)

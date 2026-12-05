@@ -39,7 +39,10 @@ class Stage1(Node):
         super().__init__("dcs_stage1_mock_arbiter")
         waypoint = self.declare_parameter(
             "require_waypoint_gps", False, ParameterDescriptor(read_only=True)).value
-        self.policy = Arbiter(require_waypoint_gps=waypoint)
+        manual_discard = self.declare_parameter(
+            "allow_manual_pre_enable_discard", False, ParameterDescriptor(read_only=True)).value
+        self.policy = Arbiter(require_waypoint_gps=waypoint,
+                              allow_manual_pre_enable_discard=manual_discard)
         self.system_clock = Clock(clock_type=ClockType.SYSTEM_TIME)
         self.output = self.create_publisher(RoverDriveCommand2027, PREFIX + "/mock_command", 1)
         self.state = self.create_publisher(String, PREFIX + "/status", 1)

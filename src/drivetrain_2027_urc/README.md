@@ -94,6 +94,10 @@ No mock plant or fake calibration is started automatically.
   is at or before mode selection. This leaves the output, lease, and fault
   state unchanged. The startup watchdog still runs. After the first accepted
   command, stale and out-of-order requests follow the normal fault rules.
+- An opt-in MANUAL handoff can also discard such a frame while awaiting its
+  first command, provided its stamp is newer than the last accepted MANUAL
+  command. Previously accepted or out-of-order stamps still fault. Standalone
+  MANUAL uses the strict check by default.
 - Selected invalid/stale commands, missing feedback/commands, lost autonomy
   centering and asserted emergency input latch DISABLED. Requests stop wheel
   motion and hold the last bounded mock steering measurement; faults do not

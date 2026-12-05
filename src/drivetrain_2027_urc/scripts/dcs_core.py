@@ -56,10 +56,12 @@ class Arbiter:
 
     physical_outputs_enabled = False  # Informational invariant, never a hardware enable.
 
-    def __init__(self, monotonic=time.monotonic, system_ns=time.time_ns, *, require_waypoint_gps=False):
+    def __init__(self, monotonic=time.monotonic, system_ns=time.time_ns, *,
+                 require_waypoint_gps=False, allow_manual_pre_enable_discard=False):
         self.monotonic = monotonic
         self.system_ns = system_ns
         self.require_waypoint_gps = require_waypoint_gps
+        self.allow_manual_pre_enable_discard = allow_manual_pre_enable_discard
         self.fix_interval = 0
         self.waypoint_stamp = 0
         self.waypoint_deadline = 0.0
@@ -191,10 +193,12 @@ class Arbiter:
                          and finite((*command.wheels, *command.steering))
                          and all(abs(v) <= MAX_MOCK_WHEEL_SPEED for v in command.wheels)
                          and all(abs(v) <= STEERING_LIMIT for v in command.steering))
-        awaiting_autonomy_command = (mode == Mode.AUTONOMY
-                                     and self.last_stamp[source] <= self.mode_epoch)
-        if (awaiting_autonomy_command and valid_command
-                and _valid_stamp(stamp, now_ns) and stamp <= self.mode_epoch):
+        last_stamp = self.last_stamp[source]
+        if (valid_command and _valid_stamp(stamp, now_ns)
+                and stamp <= self.mode_epoch and last_stamp <= self.mode_epoch
+                and (mode == Mode.AUTONOMY
+                     or (mode == Mode.MANUAL and self.allow_manual_pre_enable_discard
+                         and stamp > last_stamp))):
             # Discard queued pre-enable traffic without changing the command or its lease.
             return False
         deadline = self._stamp_deadline(stamp, source, now_ns)
