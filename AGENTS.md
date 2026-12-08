@@ -3,7 +3,7 @@
 Instructions for AI coding agents (Claude Code, Codex, Copilot, Cursor, and others) working in `urc_software`.
 Humans: this is a short rulebook, not documentation. The docs it points to are the source of truth.
 
-Last verified against the code: 2026-12-05
+Last verified against the code: 2026-12-07
 
 ## What this repo is
 

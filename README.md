@@ -441,11 +441,28 @@ the Science dependencies (ROS 2 base, serial, OpenCV, NumPy, `RPi.GPIO`, `hx711`
 this package. Clone the whole repo on the Pi, then:
 
 ```bash
-./softwareUpdate/scienceBuild.sh               # builds urc_science (fetches only the pigpio submodule)
-./src/science_urc/launch/launchScript.sh       # starts pigpiod and all five nodes
+./softwareUpdate/scienceBuild.sh                               # builds urc_science (fetches only the pigpio submodule)
+./src/science_urc/launch/launchScript.sh                       # starts pigpiod and all five nodes
+./src/science_urc/launch/launchScript.sh spectrometer_node     # or only one node (any *_node name)
 ```
 
 The image is defined in `src/science_urc/docker/Dockerfile`; CI builds it for arm64 on every PR.
+The launcher shares the Pi's `/dev` with the container, so `/dev/serial0` and USB cameras plugged in
+after start are visible. A node whose device is missing exits; the others keep running.
+
+Bench checks while a node runs (from a second SSH session):
+
+```bash
+# Message rate of a topic (spectrometer should be about 10 Hz)
+docker exec urc_science bash -c 'source /opt/ros/humble/setup.bash && timeout 5 ros2 topic hz /science/spectrometer/intensity'
+# Live text bar chart of the spectrum (Ctrl+C to stop)
+docker exec -it urc_science bash -c 'source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash && ros2 run science_urc spectrometer_live'
+```
+
+`spectrometer_node` opens the camera the way `scripts/Spectrometer.py` does: V4L2 by `/dev/video<N>`
+path at 800x600, 30 fps (parameters `device`, `frame_width`, `frame_height`, `fps`, `sample_rate`).
+It averages the middle 3 rows of each frame, so the spectrum band must cross the middle of the
+image; wavelength calibration exists only in `scripts/Spectrometer.py`.
 
 ### `web_ui_urc`
 
