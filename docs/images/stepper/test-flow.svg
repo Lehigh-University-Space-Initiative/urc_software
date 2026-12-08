@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" font-family="Helvetica, Arial, sans-serif">
+  <rect width="960" height="700" fill="#ffffff"/>
+  <text x="480" y="32" text-anchor="middle" font-size="20" font-weight="bold" fill="#111">Stepper bench test: stages and pass checks</text>
+  <text x="480" y="52" text-anchor="middle" font-size="12" fill="#333">Do the stages in order. Do not start a stage until the one above it passes. Any fail: power down, then see Troubleshooting.</text>
+
+  <defs>
+    <marker id="arrowDown" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- column headers -->
+  <text x="60" y="82" font-size="12" font-weight="bold" fill="#555">STAGE</text>
+  <text x="330" y="82" font-size="12" font-weight="bold" fill="#555">POWER</text>
+  <text x="560" y="82" font-size="12" font-weight="bold" fill="#555">PASS IF</text>
+
+  <g font-size="12">
+    <!-- A -->
+    <rect x="40" y="92" width="270" height="54" rx="8" fill="#eceff1" stroke="#37474f"/>
+    <text x="56" y="114" font-weight="bold">A. Find the coil pairs</text>
+    <text x="56" y="132">multimeter on the motor wires</text>
+    <text x="330" y="124" fill="#2e7d32" font-weight="bold">nothing</text>
+    <text x="560" y="114">two pairs at about 1.5 to 2.5 Ω,</text>
+    <text x="560" y="132">OL between the pairs</text>
+
+    <!-- B -->
+    <rect x="40" y="164" width="270" height="54" rx="8" fill="#eceff1" stroke="#37474f"/>
+    <text x="56" y="186" font-weight="bold">B. Check the adapter and jack</text>
+    <text x="56" y="204">jack wired, nothing else connected</text>
+    <text x="330" y="196" fill="#e65100" font-weight="bold">adapter only</text>
+    <text x="560" y="186">+18 to +20 V, steady when the plug</text>
+    <text x="560" y="204">is wiggled (red probe on the VMOT wire)</text>
+
+    <!-- C -->
+    <rect x="40" y="236" width="270" height="54" rx="8" fill="#eceff1" stroke="#37474f"/>
+    <text x="56" y="258" font-weight="bold">C. Wire everything</text>
+    <text x="56" y="276">wiring table, then check twice</text>
+    <text x="330" y="268" fill="#2e7d32" font-weight="bold">nothing</text>
+    <text x="560" y="258">every row of the wiring table ticked;</text>
+    <text x="560" y="276">VMOT to GND not shorted (Ω check)</text>
+
+    <!-- D -->
+    <rect x="40" y="308" width="270" height="54" rx="8" fill="#eceff1" stroke="#37474f"/>
+    <text x="56" y="330" font-weight="bold">D. Set the current limit</text>
+    <text x="56" y="348">VREF on the pot</text>
+    <text x="330" y="340" fill="#1565c0" font-weight="bold">Pi only</text>
+    <text x="560" y="330">VREF at the target for your board</text>
+    <text x="560" y="348">(0.54 V on R068 boards), within 0.02 V</text>
+
+    <!-- E -->
+    <rect x="40" y="380" width="270" height="54" rx="8" fill="#eceff1" stroke="#37474f"/>
+    <text x="56" y="402" font-weight="bold">E. Software check</text>
+    <text x="56" y="420">node, topics, pin levels</text>
+    <text x="330" y="412" fill="#1565c0" font-weight="bold">Pi only</text>
+    <text x="560" y="402">"ready" log, 5 topics, EN = 1 at idle,</text>
+    <text x="560" y="420">DIR follows the move sign</text>
+
+    <!-- F -->
+    <rect x="40" y="452" width="270" height="54" rx="8" fill="#fff3e0" stroke="#e65100" stroke-width="2"/>
+    <text x="56" y="474" font-weight="bold">F. First motion</text>
+    <text x="56" y="492">small moves at 100 steps/s</text>
+    <text x="330" y="484" fill="#c62828" font-weight="bold">Pi + adapter</text>
+    <text x="560" y="474">50 steps = quarter turn; back to the</text>
+    <text x="560" y="492">tape mark; position_steps matches</text>
+
+    <!-- G -->
+    <rect x="40" y="524" width="270" height="54" rx="8" fill="#fff3e0" stroke="#e65100" stroke-width="2"/>
+    <text x="56" y="546" font-weight="bold">G. Accuracy and speed sweep</text>
+    <text x="56" y="564">2000-step moves, 100 to 1000 steps/s</text>
+    <text x="330" y="556" fill="#c62828" font-weight="bold">Pi + adapter</text>
+    <text x="560" y="546">mark lines up after 10 turns; highest</text>
+    <text x="560" y="564">speed with no stall recorded</text>
+
+    <!-- H -->
+    <rect x="40" y="596" width="270" height="54" rx="8" fill="#fff3e0" stroke="#e65100" stroke-width="2"/>
+    <text x="56" y="618" font-weight="bold">H. Heat and holding</text>
+    <text x="56" y="636">2 minutes running; coils left on</text>
+    <text x="330" y="628" fill="#c62828" font-weight="bold">Pi + adapter</text>
+    <text x="560" y="618">no thermal cutout; shaft holds when</text>
+    <text x="560" y="636">disable_when_idle:=false</text>
+  </g>
+  <g stroke="#555" stroke-width="2" marker-end="url(#arrowDown)">
+    <line x1="175" y1="146" x2="175" y2="160"/>
+    <line x1="175" y1="218" x2="175" y2="232"/>
+    <line x1="175" y1="290" x2="175" y2="304"/>
+    <line x1="175" y1="362" x2="175" y2="376"/>
+    <line x1="175" y1="434" x2="175" y2="448"/>
+    <line x1="175" y1="506" x2="175" y2="520"/>
+    <line x1="175" y1="578" x2="175" y2="592"/>
+  </g>
+  <line x1="320" y1="440" x2="940" y2="440" stroke="#c62828" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <text x="940" y="436" text-anchor="end" font-size="11" fill="#c62828" font-weight="bold">motor power starts below this line</text>
+  <text x="480" y="684" text-anchor="middle" font-size="12" fill="#333">Fill in the results log at the end of the doc as you go.</text>
+</svg>

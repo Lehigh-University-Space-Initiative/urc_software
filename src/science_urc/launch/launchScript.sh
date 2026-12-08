@@ -5,7 +5,7 @@
 # starts the pigpio daemon and then the Science nodes
 #
 # Usage:
-#   ./src/science_urc/launch/launchScript.sh                      all five nodes
+#   ./src/science_urc/launch/launchScript.sh                      all six nodes
 #   ./src/science_urc/launch/launchScript.sh spectrometer_node    only one node
 #   ./src/science_urc/launch/launchScript.sh spectrometer_node --ros-args -p device:=0
 #

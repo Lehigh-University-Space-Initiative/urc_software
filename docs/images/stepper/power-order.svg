@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" width="1000" height="330" font-family="Helvetica, Arial, sans-serif">
+  <rect width="1000" height="330" fill="#ffffff"/>
+  <text x="500" y="30" text-anchor="middle" font-size="20" font-weight="bold" fill="#111">Power order (every time)</text>
+
+  <defs>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+
+  <!-- power up -->
+  <text x="30" y="72" font-size="15" font-weight="bold" fill="#2e7d32">Power up</text>
+  <g font-size="12">
+    <rect x="30" y="84" width="170" height="80" rx="8" fill="#e8f5e9" stroke="#2e7d32"/>
+    <text x="115" y="106" text-anchor="middle" font-weight="bold">1. Wire everything</text>
+    <text x="115" y="124" text-anchor="middle">motor included,</text>
+    <text x="115" y="140" text-anchor="middle">adapter unplugged,</text>
+    <text x="115" y="156" text-anchor="middle">Pi off</text>
+
+    <rect x="225" y="84" width="170" height="80" rx="8" fill="#e8f5e9" stroke="#2e7d32"/>
+    <text x="310" y="106" text-anchor="middle" font-weight="bold">2. Power the Pi</text>
+    <text x="310" y="124" text-anchor="middle">driver logic gets 3.3 V;</text>
+    <text x="310" y="140" text-anchor="middle">no motor power yet</text>
+
+    <rect x="420" y="84" width="170" height="80" rx="8" fill="#e8f5e9" stroke="#2e7d32"/>
+    <text x="505" y="106" text-anchor="middle" font-weight="bold">3. Start stepper_node</text>
+    <text x="505" y="124" text-anchor="middle">it sets EN HIGH, so</text>
+    <text x="505" y="140" text-anchor="middle">the coils are off</text>
+    <text x="505" y="156" text-anchor="middle">("ready" in the log)</text>
+
+    <rect x="615" y="84" width="170" height="80" rx="8" fill="#fff3e0" stroke="#e65100" stroke-width="2"/>
+    <text x="700" y="106" text-anchor="middle" font-weight="bold" fill="#bf360c">4. Plug in adapter</text>
+    <text x="700" y="124" text-anchor="middle">last; measure about</text>
+    <text x="700" y="140" text-anchor="middle">19 V at VMOT</text>
+
+    <rect x="810" y="84" width="160" height="80" rx="8" fill="#e8f5e9" stroke="#2e7d32"/>
+    <text x="890" y="106" text-anchor="middle" font-weight="bold">5. Send moves</text>
+    <text x="890" y="124" text-anchor="middle">from the second</text>
+    <text x="890" y="140" text-anchor="middle">SSH session</text>
+  </g>
+  <g stroke="#555" stroke-width="2" marker-end="url(#arrow)">
+    <line x1="200" y1="124" x2="222" y2="124"/>
+    <line x1="395" y1="124" x2="417" y2="124"/>
+    <line x1="590" y1="124" x2="612" y2="124"/>
+    <line x1="785" y1="124" x2="807" y2="124"/>
+  </g>
+
+  <!-- power down -->
+  <text x="30" y="210" font-size="15" font-weight="bold" fill="#c62828">Power down (and before touching any wire)</text>
+  <g font-size="12">
+    <rect x="30" y="222" width="210" height="80" rx="8" fill="#ffebee" stroke="#c62828"/>
+    <text x="135" y="244" text-anchor="middle" font-weight="bold">1. Ctrl+C the node</text>
+    <text x="135" y="262" text-anchor="middle">"Stopped" or exit; coils go off</text>
+    <text x="135" y="278" text-anchor="middle">(EN HIGH)</text>
+
+    <rect x="270" y="222" width="210" height="80" rx="8" fill="#ffebee" stroke="#c62828"/>
+    <text x="375" y="244" text-anchor="middle" font-weight="bold">2. Unplug the adapter</text>
+
+    <rect x="510" y="222" width="210" height="80" rx="8" fill="#ffebee" stroke="#c62828"/>
+    <text x="615" y="244" text-anchor="middle" font-weight="bold">3. Measure VMOT to GND</text>
+    <text x="615" y="262" text-anchor="middle">wait until under 1 V</text>
+    <text x="615" y="278" text-anchor="middle">(the capacitor holds charge)</text>
+
+    <rect x="750" y="222" width="220" height="80" rx="8" fill="#ffebee" stroke="#c62828"/>
+    <text x="860" y="244" text-anchor="middle" font-weight="bold">4. Now rewire or</text>
+    <text x="860" y="262" text-anchor="middle" font-weight="bold">shut down the Pi</text>
+  </g>
+  <g stroke="#555" stroke-width="2" marker-end="url(#arrow)">
+    <line x1="240" y1="262" x2="267" y2="262"/>
+    <line x1="480" y1="262" x2="507" y2="262"/>
+    <line x1="720" y1="262" x2="747" y2="262"/>
+  </g>
+  <text x="500" y="322" text-anchor="middle" font-size="12" fill="#333">Why step 3 comes before step 4 on power up: until the node runs, GPIO 16 floats LOW, which turns the coils ON.</text>
+</svg>

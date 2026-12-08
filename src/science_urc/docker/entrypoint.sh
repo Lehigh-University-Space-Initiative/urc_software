@@ -1,7 +1,7 @@
 #!/bin/bash
 # Entrypoint of the urc_science image: starts the pigpio daemon, then the Science nodes
 #
-# With no arguments, starts all five nodes (science_launch.py). With a node name first,
+# With no arguments, starts all six nodes (science_launch.py). With a node name first,
 # starts only that node, and the rest of the arguments go to it, for example:
 #   spectrometer_node --ros-args -p device:=0
 # Running the image with `--entrypoint bash` skips this script for debugging

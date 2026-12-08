@@ -445,7 +445,7 @@ this package. Clone the whole repo on the Pi, then:
 
 ```bash
 ./softwareUpdate/scienceBuild.sh                               # builds urc_science (fetches only the pigpio submodule)
-./src/science_urc/launch/launchScript.sh                       # starts pigpiod and all five nodes
+./src/science_urc/launch/launchScript.sh                       # starts pigpiod and all six nodes
 ./src/science_urc/launch/launchScript.sh spectrometer_node     # or only one node (any *_node name)
 ```
 
@@ -479,6 +479,9 @@ ros2 topic pub --once /science/stepper/move_degrees std_msgs/msg/Float32 "{data:
 ros2 topic pub --once /science/stepper/move_steps std_msgs/msg/Int32 "{data: -200}"
 ros2 topic pub --once /science/stepper/stop std_msgs/msg/Empty "{}"
 ```
+
+Full bench procedure (wiring, current limit, staged tests, troubleshooting, results log):
+[docs/STEPPER_TESTING.md](docs/STEPPER_TESTING.md).
 
 ### `web_ui_urc`
 

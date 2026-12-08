@@ -20,6 +20,7 @@ Do not read every doc up front. Jump to the section for your task:
 | Adding, renaming, or debugging a topic | `README.md` "Topic map" (source of truth for every topic) |
 | Changing a custom message | `README.md` "Message interfaces", then the `.msg` header in `src/cross_pkg_messages_urc/msg/` |
 | Motor, CAN, or PID code | `README.md` "Shared code", then `docs/DRIVETRAIN.md` |
+| Science stepper pins, parameters, or bench test | `docs/STEPPER_TESTING.md` (update it when `stepper_node` pins, topics, or parameters change) |
 | Build, run modes, deploy | `README.md` "Building" and "Running"; `QUICKSTART.md` for the fast loop |
 | Branching, commits, comment style | `CONTRIBUTING.md` |
 | Unfamiliar C++ or ROS 2 construct | `docs/CPP_ROS2_PRIMER.md` |
