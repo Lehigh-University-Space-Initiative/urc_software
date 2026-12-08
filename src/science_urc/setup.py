@@ -44,6 +44,7 @@ setup(
             'spectrometer_node = science_urc.spectrometer_node:main',
             'soil_probe_node = science_urc.soil_probe_node:main',
             'spectrometer_live = science_urc.spectrometer_live:main',
+            'stepper_node = science_urc.stepper_node:main',
         ],
     },
 )

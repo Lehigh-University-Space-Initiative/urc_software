@@ -126,6 +126,8 @@ first-party code publishes or subscribes to (each source file's header repeats i
 | `/science/weight_g`, `/science/soil/<name>` | `std_msgs/Float32` | `weight_sensor_node`, `soil_probe_node` (Science Pi) | Web UI; `science_recorder` |
 | `/science/spectrometer/intensity` | `std_msgs/Float32MultiArray` | `spectrometer_node` (Science Pi) | Web UI; `science_recorder` |
 | `/science/camera/image_raw` (+ `/compressed`) | `sensor_msgs/Image` (+ `CompressedImage`) | `camera_node` (Science Pi) | `web_video_server`; `science_recorder` (compressed) |
+| `/science/stepper/move_steps`, `/science/stepper/move_degrees`, `/science/stepper/stop` | `Int32` / `Float32` / `Empty` | Operator (`ros2 topic pub`) | `stepper_node` (Science Pi) |
+| `/science/stepper/position_steps`, `/science/stepper/moving` | `Int32` / `Bool` | `stepper_node` (Science Pi) | *nobody yet* |
 | `/web_ui/save_snapshot`, `/web_ui/snapshot_status` | `std_msgs/String` | Web UI; `science_recorder` | `science_recorder`; Web UI |
 | `/dcs_stage1/gps_data` | `GPSData` | Synthetic test input | `WaypointFollower` (opt-in Stage 1 mock launch) |
 | `/dcs_stage1/joy0`, `/dcs_stage1/joy1` | `sensor_msgs/Joy` | Synthetic test input | `JoyMapper` (with `with_joystick:=true`) |
@@ -430,10 +432,11 @@ mission's astronaut-assistance tasks (design: [docs/state_machine_design_plan.pn
 
 ### `science_urc`
 
-Runs on the Science Raspberry Pi. Five nodes:
+Runs on the Science Raspberry Pi. Six nodes:
 `science_node` (auger, platform, soil dropper, chamber lid; the auger and platform stop if commands
 stop for 2 s), `soil_probe_node` (7 values over RS-485, retries failed reads), `weight_sensor_node`,
-`spectrometer_node` (raw intensity per pixel), and `camera_node` (raw and JPEG images). The
+`spectrometer_node` (raw intensity per pixel), `camera_node` (raw and JPEG images), and
+`stepper_node` (one stepper motor on an A4988 driver). The
 standalone tools in `scripts/` (spectrometer calibration, camera capture, motor CLI) are not ROS nodes.
 
 **Running it on the Science Pi.** The Pi uses its own small image, `urc_science`, which installs only
@@ -463,6 +466,19 @@ docker exec -it urc_science bash -c 'source /opt/ros/humble/setup.bash && source
 path at 800x600, 30 fps (parameters `device`, `frame_width`, `frame_height`, `fps`, `sample_rate`).
 It averages the middle 3 rows of each frame, so the spectrum band must cross the middle of the
 image; wavelength calibration exists only in `scripts/Spectrometer.py`.
+
+`stepper_node` drives one stepper motor through a Pololu A4988 driver: STEP on GPIO 20 (pin 38),
+DIR on GPIO 21 (pin 40), EN on GPIO 16 (pin 36), driver logic on the Pi's 3.3 V and GND, and
+RST jumpered to SLP. Moves are relative and the position counts from 0 at startup (no homing).
+Set the A4988 current limit before the first run (1 A is VREF 0.54 V on boards with 0.068 ohm
+sense resistors). Parameters: `stepper_name`, `step_pin`, `dir_pin`, `enable_pin` (-1 if not
+wired), `steps_per_revolution`, `steps_per_second`, `max_steps_per_second`, `disable_when_idle`.
+
+```bash
+ros2 topic pub --once /science/stepper/move_degrees std_msgs/msg/Float32 "{data: 90.0}"
+ros2 topic pub --once /science/stepper/move_steps std_msgs/msg/Int32 "{data: -200}"
+ros2 topic pub --once /science/stepper/stop std_msgs/msg/Empty "{}"
+```
 
 ### `web_ui_urc`
 

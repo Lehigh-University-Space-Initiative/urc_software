@@ -7,6 +7,7 @@ Starts:
     weight_sensor_node  - HX711 load cell
     spectrometer_node   - USB camera spectrometer (raw intensity per pixel)
     camera_node         - science camera (raw and JPEG-compressed images)
+    stepper_node        - one stepper motor on an A4988 driver (GPIO 20/21/16)
 
 Run it with:
     ros2 launch science_urc science_launch.py
@@ -33,11 +34,12 @@ def science_node(executable):
 
 
 def generate_launch_description():
-    """Return the five Science Module nodes (ROS calls this function by name)."""
+    """Return the six Science Module nodes (ROS calls this function by name)."""
     return LaunchDescription([
         science_node('science_node'),
         science_node('soil_probe_node'),
         science_node('weight_sensor_node'),
         science_node('spectrometer_node'),
         science_node('camera_node'),
+        science_node('stepper_node'),
     ])
