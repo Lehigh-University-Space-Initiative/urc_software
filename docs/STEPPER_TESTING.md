@@ -87,7 +87,7 @@ Do not use that motor.
 
 ## Stage B. Check the adapter and the jack polarity (adapter only)
 
-The jack's center pin is LIKELY positive on this adapter, but check before trusting it.
+The jack's center pin is probably positive on this adapter, but check before trusting it.
 
 1. Solder or screw the jack's two leads; leave their other ends **free and not touching**.
 2. Plug the adapter into the wall and into the jack.
