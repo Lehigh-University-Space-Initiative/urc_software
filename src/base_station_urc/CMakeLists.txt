@@ -42,6 +42,7 @@ include_directories(
 add_executable(JoyMapper_node src/joyMapper/joyMapper.cpp)
 ament_target_dependencies(JoyMapper_node
   rclcpp
+  cross_pkg_messages
   std_msgs
   sensor_msgs
   image_transport
@@ -114,5 +115,10 @@ install(TARGETS
   LUSIVisionStreamer_node
   DESTINATION lib/${PROJECT_NAME}
 )
+
+if(BUILD_TESTING)
+  find_package(launch_testing_ament_cmake REQUIRED)
+  add_launch_test(test/test_joy_mapper_launch.py TIMEOUT 90)
+endif()
 
 ament_package()

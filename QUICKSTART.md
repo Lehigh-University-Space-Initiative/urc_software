@@ -129,7 +129,13 @@ Handy tools in a second dev shell while the sim runs (open another terminal and 
 source /opt/ros/humble/setup.bash && source install/setup.bash
 ros2 topic list                       # every topic in the running system
 ros2 topic echo /cmd_vel              # watch the drive commands live
-ros2 param set /WaypointFollower target_lat 38.4065   # move the waypoint while it's running
+```
+
+To move the waypoint while the follower is running, send both coordinates together:
+
+```bash
+ros2 service call /WaypointFollower/set_parameters_atomically rcl_interfaces/srv/SetParametersAtomically \
+  "{parameters: [{name: target_lat, value: {type: 3, double_value: 38.4065}}, {name: target_lon, value: {type: 3, double_value: -110.7915}}]}"
 ```
 
 ## 5. Run the operator GUI and full simulation

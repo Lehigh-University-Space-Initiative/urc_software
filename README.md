@@ -127,6 +127,12 @@ first-party code publishes or subscribes to (each source file's header repeats i
 | `/science/spectrometer/intensity` | `std_msgs/Float32MultiArray` | `spectrometer_node` (Science Pi) | Web UI; `science_recorder` |
 | `/science/camera/image_raw` (+ `/compressed`) | `sensor_msgs/Image` (+ `CompressedImage`) | `camera_node` (Science Pi) | `web_video_server`; `science_recorder` (compressed) |
 | `/web_ui/save_snapshot`, `/web_ui/snapshot_status` | `std_msgs/String` | Web UI; `science_recorder` | `science_recorder`; Web UI |
+| `/dcs_stage1/gps_data` | `GPSData` | Synthetic test input | `WaypointFollower` (opt-in Stage 1 mock launch) |
+| `/dcs_stage1/joy0`, `/dcs_stage1/joy1` | `sensor_msgs/Joy` | Synthetic test input | `JoyMapper` (with `with_joystick:=true`) |
+| `/dcs_stage1/manual_command` | `RoverDriveCommand2027` | `JoyMapper` (opt-in) or synthetic test input | Stage 1 mock arbiter |
+| `/dcs_stage1/autonomy_cmd_vel` | `geometry_msgs/TwistStamped` | Synthetic test input | Standalone Stage 1 mock arbiter |
+| `/dcs_stage1/waypoint_command` | `WaypointCommand` | Waypoint follower in opt-in waypoint launch | Stage 1 waypoint mock arbiter |
+| `/drivetrain_2027/can_feedback` | `diagnostic_msgs/DiagnosticArray` | Standalone bus-0 observer (opt-in) | Diagnostic consumers |
 | `/dcs_stage1/*` | various (see package README) | `drivetrain_2027_urc` (mock only) | `drivetrain_2027_urc` |
 | `behavior_command` | `std_msgs/String` | *nobody yet* (speech recognizer planned) | `BehaviorController` |
 | `person_position` | `geometry_msgs/Point` | *nobody yet* (person tracker planned) | `BehaviorController` |
@@ -159,7 +165,7 @@ urc_software/
 │   ├── voice_commands_urc/    # Voice-command behavior state machine (stay/come/follow/fetch)
 │   ├── science_urc/           # Science Module nodes (Science Raspberry Pi) and standalone scripts
 │   ├── web_ui_urc/            # Browser interface (Drive and Science pages) served from the base station
-│   ├── drivetrain_2027_urc/   # 2027 4-wheel drivetrain: mode arbitration, mock only (no hardware output)
+│   ├── drivetrain_2027_urc/   # 2027 4-wheel drivetrain: mock arbitration and standalone receive-only CAN observer
 │   ├── rover_sim_urc/         # Gazebo simulation of the 2027 rover (opt-in; needs Gazebo)
 │   ├── cross_pkg_messages_urc/# Custom ROS 2 message definitions (package: cross_pkg_messages)
 │   ├── shared_code/           # CAN driver, SparkMax, PID, MotorManager (shared by rover pkgs)
@@ -338,8 +344,10 @@ Runs on the operator's laptop. Executables (see its `CMakeLists.txt`):
 - **`GroundStationGUI`** — the ImGui/GLFW operator interface (`src/gui`). Composed of
   panels: COMS status, telemetry, system control, and video view. Displays the rover camera
   feed and rover state.
-- **`JoyMapper_node`** — reads two `joy` topics (`/joy0`, `/joy1`) and maps controller axes
-  to drive/arm command topics.
+- **`JoyMapper_node`** — combines the drive axes from `/joy0` and `/joy1` into `/cmd_vel`
+  while both inputs are valid and fresh. After an input expires or becomes invalid, it
+  publishes one zero request and waits for fresh, centered input from both joysticks.
+  The 250 ms input timeout is a software setting pending validation with the field controller.
 - **`SpaceMouseMapper_node`** — maps a 3D SpaceMouse into arm end-effector input
   (`/armInputRaw`).
 - **`LUSIVisionStreamer_node`** — telemetry/video streaming helper built on `sockpp`.
@@ -393,8 +401,12 @@ Autonomous navigation package currently implementing GNSS waypoint following.
 - **`WaypointFollower_node`** — subscribes to `gps_data`, calculates the distance and bearing to a configured GNSS target, and publishes velocity commands on `cmd_vel`.
 - **`fake_gps_node.py`** — simulates GPS movement from `cmd_vel` commands so the waypoint follower can be tested without rover hardware.
 
-The waypoint follower accepts `target_lat`, `target_lon`, and `arrival_radius_m` as ROS 2 parameters
-(also exposed as launch arguments).
+Pass both `target_lat` and `target_lon` to the real navigation launch. The simulator provides its own
+demo waypoint. To retarget a running follower, send both coordinates in one
+`set_parameters_atomically` request. The follower publishes zero velocity without a valid waypoint,
+a positive arrival radius, or a usable GPS fix less than 500 ms old. A newer valid fix allows the
+follower to resume producing motion requests. The GPS publisher must stamp fixes in the follower's
+ROS clock domain and use the simulator convention `status=1` for a valid fix.
 
 Launch files:
 
@@ -440,9 +452,12 @@ already exist in the code; add a reading by subscribing to its topic in `web/app
 Stage 1 of the 2027 drivetrain (4 driven wheels, front-wheel steering): manual/autonomy mode
 arbitration, skid-steer kinematics, and fault latching, verified against **mock feedback only**.
 It has no CAN backend and never commands hardware; all topics are under `/dcs_stage1`.
+The opt-in `stage1_waypoint_mock.launch.py` connects a source-stamped waypoint follower to this
+arbiter using synthetic GPS and mock feedback. Add `with_joystick:=true` to connect JoyMapper
+using synthetic joystick input and mock wheel requests.
 Interfaces, safety policy, and test commands are in
-[src/drivetrain_2027_urc/README.md](src/drivetrain_2027_urc/README.md). Its messages are
-`RoverDriveCommand2027` and the `SetDriveMode2027` service in `cross_pkg_messages`.
+[src/drivetrain_2027_urc/README.md](src/drivetrain_2027_urc/README.md). It uses `WaypointCommand`,
+`RoverDriveCommand2027`, and the `SetDriveMode2027` service from `cross_pkg_messages`.
 
 ### `rover_sim_urc`
 
@@ -464,6 +479,7 @@ Defined in `src/cross_pkg_messages_urc/msg`:
 | **`RoverComputerDriveCMD`** | Per-wheel speeds, main computer → driveline Pi | `cmd_l` / `cmd_r` (x/y/z = front/middle/back), wheel angular velocity in **rad/s** |
 | **`RoverComputerArmCMD`** | Arm joint targets (`/roverArmCommands`) and measured positions (`/roverArmPos`) | `cmd_b` (base), `cmd_s` (shoulder), `cmd_e` (elbow), `cmd_w` (wrists 1–3), all in **radians** |
 | **`ArmInputRaw`** | Raw operator arm input (SpaceMouse) | `linear_input`, `angular_input` (each in [-1, 1]), `left_btn`/`right_btn` (nonzero while held) |
+| **`WaypointCommand`** | Stage 1 mock waypoint decision | Stamped velocity and GPS fix interval (zero when unavailable) |
 | **`GPSData`** | GPS fix | `status`, `lla` (x = latitude, y = longitude, z = altitude), `speed`, `course` (compass degrees), `sats`, `lla_acc` |
 
 Each `.msg` file's header comment lists who publishes and subscribes to it.

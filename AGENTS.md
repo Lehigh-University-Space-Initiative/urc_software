@@ -3,7 +3,7 @@
 Instructions for AI coding agents (Claude Code, Codex, Copilot, Cursor, and others) working in `urc_software`.
 Humans: this is a short rulebook, not documentation. The docs it points to are the source of truth.
 
-Last verified against the code: 2026-11-22
+Last verified against the code: 2026-12-05
 
 ## What this repo is
 
@@ -38,7 +38,7 @@ Read that header before the rest of the file.
 | `src/arm_urc` | Arm Pi | Arm joint motors (SPARK MAX over CAN) |
 | `src/moveit_config_urc` | Main computer | MoveIt Setup Assistant output; config only |
 | `src/navigation_urc` | Main computer / sim | GNSS waypoint follower and `fake_gps_node.py` |
-| `src/drivetrain_2027_urc` | Main computer (future) | 2027 drivetrain mode arbitration and kinematics; mock only, no hardware output |
+| `src/drivetrain_2027_urc` | Main computer (future) | Stage 1 mock arbitration and standalone bus-0 CAN feedback observer; no motor output |
 | `src/rover_sim_urc` | Dev machine | Gazebo sim of the 2027 rover; not in the Docker build (needs Gazebo) |
 | `src/voice_commands_urc` | Main computer (presumably; not launched yet) | Python voice-command state machine (stay/come/follow/fetch) driving `cmd_vel` |
 | `src/science_urc` | Science Pi (run mode `science`) | Python nodes on `/science/*` topics; drivers in `science_urc/hardware/` |
