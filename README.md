@@ -265,7 +265,7 @@ Each computer is started by running the container with the appropriate mode argu
 | `main_computer` | `main_computer_urc` (MoveIt/servo, drive relay, video streamer) | For RViz | Cameras |
 | `driveline` | `driveline_urc` (wheel motor controller) | No | CAN HAT + motors |
 | `arm` | `arm_urc` (arm motor controller) | No | CAN HAT + motors |
-| `science` | `science_urc`: Science Module motors, soil probe, weight, spectrometer, camera | No | Science Pi devices; `sudo pigpiod` on the Pi first |
+| `science` | `science_urc`: Science Module motors, soil probe, weight, spectrometer, camera (in the full image; on the Science Pi use the smaller `urc_science` image instead, see `science_urc` below) | No | Science Pi devices; `sudo pigpiod` on the Pi first |
 | `web_ui` | `web_ui_urc`: browser interface at `http://<base-station-ip>:8000` (Steam Deck or laptop) | No | No |
 | `manual` | An interactive `bash` shell in the container (run with `-it`) | No | No |
 
@@ -430,11 +430,22 @@ mission's astronaut-assistance tasks (design: [docs/state_machine_design_plan.pn
 
 ### `science_urc`
 
-Runs on the Science Raspberry Pi (run mode `science`, launcher `launch/launchScript.sh`). Five nodes:
+Runs on the Science Raspberry Pi. Five nodes:
 `science_node` (auger, platform, soil dropper, chamber lid; the auger and platform stop if commands
 stop for 2 s), `soil_probe_node` (7 values over RS-485, retries failed reads), `weight_sensor_node`,
 `spectrometer_node` (raw intensity per pixel), and `camera_node` (raw and JPEG images). The
 standalone tools in `scripts/` (spectrometer calibration, camera capture, motor CLI) are not ROS nodes.
+
+**Running it on the Science Pi.** The Pi uses its own small image, `urc_science`, which installs only
+the Science dependencies (ROS 2 base, serial, OpenCV, NumPy, `RPi.GPIO`, `hx711`, pigpio) and builds only
+this package. Clone the whole repo on the Pi, then:
+
+```bash
+./softwareUpdate/scienceBuild.sh               # builds urc_science (fetches only the pigpio submodule)
+./src/science_urc/launch/launchScript.sh       # starts pigpiod and all five nodes
+```
+
+The image is defined in `src/science_urc/docker/Dockerfile`; CI builds it for arm64 on every PR.
 
 ### `web_ui_urc`
 

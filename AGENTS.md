@@ -41,7 +41,7 @@ Read that header before the rest of the file.
 | `src/drivetrain_2027_urc` | Main computer (future) | Stage 1 mock arbitration and standalone bus-0 CAN feedback observer; no motor output |
 | `src/rover_sim_urc` | Dev machine | Gazebo sim of the 2027 rover; not in the Docker build (needs Gazebo) |
 | `src/voice_commands_urc` | Main computer (presumably; not launched yet) | Python voice-command state machine (stay/come/follow/fetch) driving `cmd_vel` |
-| `src/science_urc` | Science Pi (run mode `science`) | Python nodes on `/science/*` topics; drivers in `science_urc/hardware/` |
+| `src/science_urc` | Science Pi (own image: `softwareUpdate/scienceBuild.sh`) | Python nodes on `/science/*` topics; drivers in `science_urc/hardware/`; image in `docker/` |
 | `src/web_ui_urc` | Base station (run mode `web_ui`) | Browser interface (Drive and Science pages) via rosbridge; page files in `web/` |
 | `src/cross_pkg_messages_urc` | All | Custom messages; ROS package name is `cross_pkg_messages` |
 | `src/shared_code` | Arm and driveline Pis | `CANDriver`, `SparkMax`, `MotorManager`, `pid` |
