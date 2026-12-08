@@ -4,14 +4,31 @@ import numpy as np
 
 
 class Spectrometer:
-    def __init__(self, device=0, capture=None):
+    def __init__(self, device=0, capture=None, width=800, height=600, fps=30):
+        """
+        Open the spectrometer's USB camera.
+
+        Uses the same settings as the standalone scripts/Spectrometer.py, which works on the
+        Pi: the V4L2 backend (not GStreamer), opened by /dev/video path, at 800x600 and 30 fps.
+
+        Args:
+            device: /dev/video number of the camera.
+            capture: an already-open capture object (used by tests instead of a real camera).
+            width, height, fps: requested camera mode (the camera may pick the nearest one).
+        """
         self.closed = False
         self.capture = capture
 
         if self.capture is None:
             import cv2
 
-            self.capture = cv2.VideoCapture(device)
+            # Opening by path with V4L2 skips OpenCV's GStreamer attempt and the Pi's
+            # internal /dev/video10+ nodes being picked by index
+            self.capture = cv2.VideoCapture(f"/dev/video{device}", cv2.CAP_V4L2)
+            if self.capture.isOpened():
+                self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                self.capture.set(cv2.CAP_PROP_FPS, fps)
 
         if not self.capture.isOpened():
             self.capture.release()
@@ -44,4 +61,3 @@ class Spectrometer:
 
         self.closed = True
         self.capture.release()
-        

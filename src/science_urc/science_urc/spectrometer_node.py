@@ -14,6 +14,10 @@ class SpectrometerNode(Node):
         # Camera settings for the USB spectrometer
         self.declare_parameter("device", 0)
         self.declare_parameter("sample_rate", 10.0)
+        # Camera mode from the standalone scripts/Spectrometer.py, which works on the Pi
+        self.declare_parameter("frame_width", 800)
+        self.declare_parameter("frame_height", 600)
+        self.declare_parameter("fps", 30)
 
         device = self.get_parameter("device").value
         sample_rate = self.get_parameter("sample_rate").value
@@ -24,7 +28,12 @@ class SpectrometerNode(Node):
         # Use the real camera unless a test spectrometer was provided
         self.spectrometer = (
             spectrometer if spectrometer is not None
-            else Spectrometer(device=device)
+            else Spectrometer(
+                device=device,
+                width=self.get_parameter("frame_width").value,
+                height=self.get_parameter("frame_height").value,
+                fps=self.get_parameter("fps").value,
+            )
         )
 
         # Publish one intensity value for each camera pixel column
