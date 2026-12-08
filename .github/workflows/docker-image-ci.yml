@@ -53,5 +53,5 @@ jobs:
         docker run --rm --platform linux/arm64 --entrypoint bash urc_science -c '
           source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
           ros2 pkg executables science_urc &&
-          test -x /usr/local/bin/pigpiod &&
+          test -x /usr/local/bin/pigpiod && ldd /usr/local/bin/pigpiod | grep -q "libpigpio.so.1 => /usr/local/lib" &&
           python3 -c "import importlib.util as u, serial, cv2, numpy, pigpio; missing = [m for m in (\"RPi\", \"hx711\") if u.find_spec(m) is None]; assert not missing, missing; print(\"Science libraries OK\")"'

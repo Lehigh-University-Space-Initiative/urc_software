@@ -24,8 +24,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Building the pigpio daemon (pigpiod) from the repo's libs/pigpio submodule
 # science_node's motor driver talks to this daemon; the container's entrypoint starts it
+# The last step of `make install` is ldconfig, which crashes under QEMU arm64 emulation (CI) but
+# not on a real Pi; so a failed install is tolerated only if the daemon and library were installed,
+# and LD_LIBRARY_PATH lets pigpiod find libpigpio without the ldconfig cache
 COPY libs/pigpio /opt/pigpio
-RUN cd /opt/pigpio && make && make install
+RUN cd /opt/pigpio && make \
+    && (make install || echo "make install did not finish (expected only under QEMU); checking files") \
+    && test -x /usr/local/bin/pigpiod \
+    && test -e /usr/local/lib/libpigpio.so.1
+ENV LD_LIBRARY_PATH=/usr/local/lib
 
 # Installing the Pi-only Python libraries that Ubuntu does not package
 #   RPi.GPIO: soil probe RS-485 direction pin and the HX711 load cell pins
