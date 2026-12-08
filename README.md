@@ -122,6 +122,13 @@ first-party code publishes or subscribes to (each source file's header repeats i
 | `/video_stream/compressed` | `sensor_msgs/CompressedImage` | `VideoStreamer` (via image_transport; the `video_compress` relay is redundant) | `video_decompress` (base station) |
 | `/video_stream/image_raw` | `sensor_msgs/Image` | `video_decompress` (base station) | GUI Video Stream panel; `LUSIVisionStreamer` |
 | `/gps_data` | `GPSData` | `fake_gps_node` (sim only; no real GPS driver yet) | `WaypointFollower`; `LUSIVisionStreamer` |
+| `/science/auger_speed`, `/science/platform_command`, `/science/soil_drop_angle`, `/science/chamber_lid_angle` | `Float32` / `String` | Web UI Science page | `science_node` (Science Pi) |
+| `/science/weight_g`, `/science/soil/<name>` | `std_msgs/Float32` | `weight_sensor_node`, `soil_probe_node` (Science Pi) | Web UI; `science_recorder` |
+| `/science/spectrometer/intensity` | `std_msgs/Float32MultiArray` | `spectrometer_node` (Science Pi) | Web UI; `science_recorder` |
+| `/science/camera/image_raw` (+ `/compressed`) | `sensor_msgs/Image` (+ `CompressedImage`) | `camera_node` (Science Pi) | `web_video_server`; `science_recorder` (compressed) |
+| `/science/stepper/move_steps`, `/science/stepper/move_degrees`, `/science/stepper/stop` | `Int32` / `Float32` / `Empty` | Operator (`ros2 topic pub`) | `stepper_node` (Science Pi) |
+| `/science/stepper/position_steps`, `/science/stepper/moving` | `Int32` / `Bool` | `stepper_node` (Science Pi) | *nobody yet* |
+| `/web_ui/save_snapshot`, `/web_ui/snapshot_status` | `std_msgs/String` | Web UI; `science_recorder` | `science_recorder`; Web UI |
 | `/dcs_stage1/gps_data` | `GPSData` | Synthetic test input | `WaypointFollower` (opt-in Stage 1 mock launch) |
 | `/dcs_stage1/joy0`, `/dcs_stage1/joy1` | `sensor_msgs/Joy` | Synthetic test input | `JoyMapper` (with `with_joystick:=true`) |
 | `/dcs_stage1/manual_command` | `RoverDriveCommand2027` | `JoyMapper` (opt-in) or synthetic test input | Stage 1 mock arbiter |
@@ -158,6 +165,8 @@ urc_software/
 │   ├── moveit_config_urc/     # MoveIt Setup Assistant output for the 2-DOF arm
 │   ├── navigation_urc/        # GNSS waypoint following and navigation testing
 │   ├── voice_commands_urc/    # Voice-command behavior state machine (stay/come/follow/fetch)
+│   ├── science_urc/           # Science Module nodes (Science Raspberry Pi) and standalone scripts
+│   ├── web_ui_urc/            # Browser interface (Drive and Science pages) served from the base station
 │   ├── drivetrain_2027_urc/   # 2027 4-wheel drivetrain: mock arbitration and standalone receive-only CAN observer
 │   ├── rover_sim_urc/         # Gazebo simulation of the 2027 rover (opt-in; needs Gazebo)
 │   ├── cross_pkg_messages_urc/# Custom ROS 2 message definitions (package: cross_pkg_messages)
@@ -223,7 +232,7 @@ This script:
    generated messages are available first:
    - `cross_pkg_messages`
    - then `base_station_urc`, `main_computer_urc`, `driveline_urc`, `sllidar_ros2`,
-     `moveit_config_urc`, `arm_urc`, `navigation_urc`, `voice_commands_urc`, `drivetrain_2027_urc`, `science_urc`
+     `moveit_config_urc`, `arm_urc`, `navigation_urc`, `voice_commands_urc`, `drivetrain_2027_urc`, `science_urc`, `web_ui_urc`
 3. Builds the final runtime image, tagged both `urc_software` and
    `10.0.0.10:65000/urc_software` (the rover's local registry).
 
@@ -258,6 +267,8 @@ Each computer is started by running the container with the appropriate mode argu
 | `main_computer` | `main_computer_urc` (MoveIt/servo, drive relay, video streamer) | For RViz | Cameras |
 | `driveline` | `driveline_urc` (wheel motor controller) | No | CAN HAT + motors |
 | `arm` | `arm_urc` (arm motor controller) | No | CAN HAT + motors |
+| `science` | `science_urc`: Science Module motors, soil probe, weight, spectrometer, camera (in the full image; on the Science Pi use the smaller `urc_science` image instead, see `science_urc` below) | No | Science Pi devices; `sudo pigpiod` on the Pi first |
+| `web_ui` | `web_ui_urc`: browser interface at `http://<base-station-ip>:8000` (Steam Deck or laptop) | No | No |
 | `manual` | An interactive `bash` shell in the container (run with `-it`) | No | No |
 
 Convenience wrappers under each package's `launch/launchScript.sh` run the correct
@@ -418,6 +429,70 @@ mission's astronaut-assistance tasks (design: [docs/state_machine_design_plan.pn
   manual driving. Turns use `angular.y` in deg/s, matching `DriveTrainManager`.
 - `fetch` and `give` are not implemented yet, and nothing publishes its input topics yet.
   No run mode starts it; use `ros2 run voice_commands_urc behavior_controller`.
+
+### `science_urc`
+
+Runs on the Science Raspberry Pi. Six nodes:
+`science_node` (auger, platform, soil dropper, chamber lid; the auger and platform stop if commands
+stop for 2 s), `soil_probe_node` (7 values over RS-485, retries failed reads), `weight_sensor_node`,
+`spectrometer_node` (raw intensity per pixel), `camera_node` (raw and JPEG images), and
+`stepper_node` (one stepper motor on an A4988 driver). The
+standalone tools in `scripts/` (spectrometer calibration, camera capture, motor CLI) are not ROS nodes.
+
+**Running it on the Science Pi.** The Pi uses its own small image, `urc_science`, which installs only
+the Science dependencies (ROS 2 base, serial, OpenCV, NumPy, `RPi.GPIO`, `hx711`, pigpio) and builds only
+this package. Clone the whole repo on the Pi, then:
+
+```bash
+./softwareUpdate/scienceBuild.sh                               # builds urc_science (fetches only the pigpio submodule)
+./src/science_urc/launch/launchScript.sh                       # starts pigpiod and all six nodes
+./src/science_urc/launch/launchScript.sh spectrometer_node     # or only one node (any *_node name)
+```
+
+The image is defined in `src/science_urc/docker/Dockerfile`; CI builds it for arm64 on every PR.
+The launcher shares the Pi's `/dev` with the container, so `/dev/serial0` and USB cameras plugged in
+after start are visible. A node whose device is missing exits; the others keep running.
+
+Bench checks while a node runs (from a second SSH session):
+
+```bash
+# Message rate of a topic (spectrometer should be about 10 Hz)
+docker exec urc_science bash -c 'source /opt/ros/humble/setup.bash && timeout 5 ros2 topic hz /science/spectrometer/intensity'
+# Live text bar chart of the spectrum (Ctrl+C to stop)
+docker exec -it urc_science bash -c 'source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash && ros2 run science_urc spectrometer_live'
+```
+
+`spectrometer_node` opens the camera the way `scripts/Spectrometer.py` does: V4L2 by `/dev/video<N>`
+path at 800x600, 30 fps (parameters `device`, `frame_width`, `frame_height`, `fps`, `sample_rate`).
+It averages the middle 3 rows of each frame, so the spectrum band must cross the middle of the
+image; wavelength calibration exists only in `scripts/Spectrometer.py`.
+
+`stepper_node` drives one stepper motor through a Pololu A4988 driver: STEP on GPIO 20 (pin 38),
+DIR on GPIO 21 (pin 40), EN on GPIO 16 (pin 36), driver logic on the Pi's 3.3 V and GND, and
+RST jumpered to SLP. Moves are relative and the position counts from 0 at startup (no homing).
+Set the A4988 current limit before the first run (1 A is VREF 0.54 V on boards with 0.068 ohm
+sense resistors). Parameters: `stepper_name`, `step_pin`, `dir_pin`, `enable_pin` (-1 if not
+wired), `steps_per_revolution`, `steps_per_second`, `max_steps_per_second`, `disable_when_idle`.
+
+```bash
+ros2 topic pub --once /science/stepper/move_degrees std_msgs/msg/Float32 "{data: 90.0}"
+ros2 topic pub --once /science/stepper/move_steps std_msgs/msg/Int32 "{data: -200}"
+ros2 topic pub --once /science/stepper/stop std_msgs/msg/Empty "{}"
+```
+
+Full bench procedure (wiring, current limit, staged tests, troubleshooting, results log):
+[docs/STEPPER_TESTING.md](docs/STEPPER_TESTING.md).
+
+### `web_ui_urc`
+
+Browser interface for the base station (run mode `web_ui`, launcher `launch/launchScript.sh`). Open
+`http://<base-station-ip>:8000` from a Steam Deck or laptop on the rover network. The **Drive** page is
+view only (rover camera, drive command, wheel speeds, GPS). The **Science** page shows the Science
+camera, sensor readings, and the raw spectrum, and controls the Science Module: the auger and
+platform run only while their button is held. "Save snapshot" writes to
+`ground_station_volume/science_data/` on the base station. The launch file also starts
+`rosbridge_server` (port 9090) and `web_video_server` (port 8080). The page only shows topics that
+already exist in the code; add a reading by subscribing to its topic in `web/app.js`.
 
 ### `drivetrain_2027_urc`
 

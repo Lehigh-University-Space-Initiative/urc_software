@@ -15,6 +15,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/launch', ['launch/science_launch.py']),
     ],
 
     # Basic Python package settings
@@ -42,6 +43,8 @@ setup(
             'camera_node = science_urc.camera_node:main',
             'spectrometer_node = science_urc.spectrometer_node:main',
             'soil_probe_node = science_urc.soil_probe_node:main',
+            'spectrometer_live = science_urc.spectrometer_live:main',
+            'stepper_node = science_urc.stepper_node:main',
         ],
     },
 )

@@ -31,3 +31,27 @@ jobs:
           -v "$PWD/src/drivetrain_2027_urc:/package:ro" --entrypoint bash urc_software -c '
             source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
             python3 -m pytest -s -v -p no:cacheprovider /package/test/test_can_feedback_core.py /package/test/test_can_feedback_vcan.py'
+
+  science-image:
+
+    runs-on: ubuntu-22.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: 'true'
+
+    # The Science Pi is arm64, so this builds the real target under QEMU emulation (slower than native)
+    - uses: docker/setup-qemu-action@v3
+    - uses: docker/setup-buildx-action@v3
+
+    - name: Build the Science-only image for the Raspberry Pi (arm64)
+      run: docker buildx build --platform linux/arm64 --load -t urc_science -f src/science_urc/docker/Dockerfile .
+
+    # RPi.GPIO refuses to import off a real Pi, so the Pi-only libraries are checked by finding them, not importing
+    - name: Check the Science nodes and libraries are installed
+      run: |
+        docker run --rm --platform linux/arm64 --entrypoint bash urc_science -c '
+          source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash &&
+          ros2 pkg executables science_urc &&
+          test -x /usr/local/bin/pigpiod && ldd /usr/local/bin/pigpiod | grep -q "libpigpio.so.1 => /usr/local/lib" &&
+          python3 -c "import importlib.util as u, serial, cv2, numpy, pigpio; missing = [m for m in (\"RPi\", \"hx711\") if u.find_spec(m) is None]; assert not missing, missing; print(\"Science libraries OK\")"'
